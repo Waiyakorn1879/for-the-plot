@@ -21,7 +21,7 @@ import json
 import re
 import sys
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
 from validation import (FAILURES_FILE, REASONS, backup_file, configure_console, gate,
@@ -51,7 +51,8 @@ def read_batch(path):
     except ValueError as e:
         sys.exit(f"{path.name} is not valid JSON: {e}")
     rows = data
-    if isinstance(data, list) and data and all(isinstance(r, list) for r in data):          # a list of objects
+    if isinstance(data, list) and data and all(
+            isinstance(r, list) and all(isinstance(x, tuple) for x in r) for r in data):          # a list of objects
         rows = [(dict(r).get("text"), dict(r).get("tr")) for r in data]
     if not isinstance(rows, list) or not all(isinstance(r, tuple) and isinstance(r[0], str)
                and isinstance(r[1], (str, type(None))) for r in rows):
@@ -108,7 +109,7 @@ def cmd_merge(args):
             print(f"Backup: {backup_file(path).name}")
         progress.update(changes)
         write_text_atomic(path, json.dumps(progress, ensure_ascii=False, indent=2))
-    update_failures(base / FAILURES_FILE, failed, progress)
+    update_failures(base / FAILURES_FILE, failed, {*progress, *policy["allow_identical"]})
 
     for key, (reason, tr) in failed.items():
         print(f"  REJECTED [{reason}] {key[:60]!r} -> {tr[:60]!r}")
@@ -169,15 +170,17 @@ def cmd_restore(args):
 
 def cmd_failures(args):
     profile, base = _load(args)
-    progress = _store(base / profile.get("progress_file", "translations.json"))
+    done = {*_store(base / profile.get("progress_file", "translations.json")),
+            *validation_policy(profile, base)["allow_identical"]}
     groups = defaultdict(list)
     for text, f in load_failures(base / FAILURES_FILE).items():
-        if text not in progress:
-            groups[f["reason"]].append((text, f))
+        if text not in done:
+            groups[f["reason"].split(":")[0]].append((text, f))
     for reason, rows in sorted(groups.items(), key=lambda kv: -len(kv[1])):
-        print(f"[{reason}] {len(rows)}  {REASONS.get(reason, '')}".rstrip())
+        why = REASONS.get(reason) or "changed a variable, tag, escape or %%"
+        print(f"[{reason}] {len(rows)}  {why}")
         for text, f in rows if args.all else rows[:10]:
-            print(f"  x{f['times']}  {text[:70]!r} -> {(f.get('answer') or f.get('detail') or '')[:70]!r}")
+            print(f"  x{f['times']}  [{f['reason']}] {text[:70]!r} -> {(f.get('answer') or f.get('detail') or '')[:70]!r}")
         if len(rows) > 10 and not args.all:
             print(f"  ... {len(rows) - 10} more (--all)")
     print(f"{sum(map(len, groups.values()))} string(s) attempted and still untranslated")

@@ -888,6 +888,8 @@ def main():
     todo = [e for e in strings
             if e["text"] not in progress and e["text"] not in policy["allow_identical"]]
     failures = progress_file.parent / FAILURES_FILE if args.progress else base / FAILURES_FILE
+    settled = lambda: {*progress, *policy["allow_identical"]}
+    update_failures(failures, {}, settled())
     print(f"Total: {len(strings)} | Done: {len(progress)} | Todo: {len(todo)}")
 
     if not todo:
@@ -915,7 +917,7 @@ def main():
             except Exception as e2:
                 print(f"  Still failing: {e2}. Skipping batch.")
                 update_failures(failures, {x["text"]: ("API", None) for x in batch},
-                                progress, detail=str(e2))
+                                settled(), detail=str(e2))
                 continue
 
         # Skip non-dict entries: a JSON-mode wrapper can hand back a list of
@@ -990,7 +992,7 @@ def main():
 
         # Save incrementally (progress + TM, atomically, per batch)
         save_progress()
-        update_failures(failures, failed, progress)
+        update_failures(failures, failed, settled())
         if tm is not None:
             tm.save()
         time.sleep(0.5)  # polite

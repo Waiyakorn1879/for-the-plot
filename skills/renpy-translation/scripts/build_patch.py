@@ -22,6 +22,7 @@ import json
 import re
 import sys
 import textwrap
+from collections import defaultdict
 from pathlib import Path
 
 from validation import configure_console, gate, validation_policy, write_text_atomic
@@ -607,15 +608,20 @@ def _intended(s):
                   s.replace("\r\n", "\n").replace("\r", "\n"))
 
 
+# Escapes in a source key that renpy_source_literal cannot carry (`\\u00e9`, `\\[`)
+_ODD_ESCAPE_RE = re.compile(r"(?<!\\)\\[^nt\"'\\ .\-!?,]")
+
+
 def verify(files, ident, translations, overrides, strings):
     """Read the generated files back and compare them with the stores.
     -> (errors, warnings). Nothing may be written while there are errors.
 
-    files: {name: content}. An entry with a literal double backslash is only a
-    warning: py2_unicode_repr documents that it cannot carry one.
+    files: {name: content}. A source key the writers are known not to carry (a
+    double backslash, an odd escape) is only a warning: the translator cannot fix
+    it, and one such line must not block the whole patch.
     """
     errors, warnings = [], []
-    got, got_spk, got_ui, meant = {}, {}, {}, set()
+    got, got_spk, got_ui = {}, {}, {}
     env = {f"_{ident}_translations": got, f"_{ident}_speaker_translations": got_spk}
     for name, content in files.items():
         blocks = re.findall(r"^init [\d-]+ python(?: early)?:\n((?:[ \t]+.*\n|\n)*)", content, re.M)
@@ -643,25 +649,29 @@ def verify(files, ident, translations, overrides, strings):
                     old = value
                 else:
                     got_ui[old] = value
-    for want, have, what in (
-            (translations, got, "dictionary"),
-            ({(s, t): v for (s, t), v in overrides.items()}, got_spk, "speaker override"),
-            (strings, got_ui, "screen string")):
+    # The dictionary keeps a needless escape in its key (its engine form is an extra
+    # entry); an `old` line must already be what the engine sees.
+    ui_value = lambda tr: _intended(_plain(tr))
+    for want, have, what, key_form, value_form in (
+            (translations, got, "dictionary", _intended, _intended),
+            (overrides, got_spk, "speaker override", _intended, _intended),
+            (strings, got_ui, "screen string", _decode_source_escapes, ui_value)):
+        meant = defaultdict(set)    # key as read back -> every translation it may have
         for key, tr in want.items():
-            text = key[1] if isinstance(key, tuple) else key
-            spelled = _intended(text)
-            meant.add(spelled)
-            found = have.get((key[0], spelled) if isinstance(key, tuple) else spelled)
-            if found == _intended(tr):
-                continue
-            row = f"{what}: {text[:60]!r} reads back as {str(found)[:60]!r}"
-            if "\\\\" in text + tr:
-                warnings.append(row)
+            who, text = key if isinstance(key, tuple) else (None, key)
+            spelled = (who, key_form(text)) if who is not None else key_form(text)
             # Two spellings of one key (`\\"` and `"`): one of them has to win.
-            elif found is None or found not in {
-                    _intended(v) for k, v in want.items()
-                    if _intended(k[1] if isinstance(k, tuple) else k) == spelled}:
-                errors.append(row)
+            meant[spelled].add(value_form(tr))
+        for key, tr in want.items():
+            who, text = key if isinstance(key, tuple) else (None, key)
+            spelled = (who, key_form(text)) if who is not None else key_form(text)
+            found = have.get(spelled)
+            row = f"{what}: {text[:60]!r}"
+            if what == "screen string" and _ODD_ESCAPE_RE.search(text):
+                warnings.append(f"{row}: check it in the game, its escape may not match")
+            elif found not in meant[spelled]:
+                row += f" reads back as {str(found)[:60]!r}"
+                (warnings if "\\\\" in text + tr else errors).append(row)
     return errors, warnings
 
 
@@ -731,7 +741,7 @@ def build_strings_rpy(strings_translations, lang, lang_name):
             continue
         seen.add(old)
         lines.append(f"\n    old {old}\n")
-        lines.append(f"    new {renpy_string_literal(tr)}\n")
+        lines.append(f"    new {renpy_string_literal(_plain(tr))}\n")
     return "".join(lines)
 
 
@@ -831,7 +841,7 @@ def main():
     errors, warnings = verify(files, ident, dict_translations, speaker_translations,
                               strings_translations)
     for w in warnings[:10]:
-        print(f"WARNING: {w} (a double backslash cannot be carried)")
+        print(f"WARNING: {w}")
     if errors:
         print("\n".join(f"  {e}" for e in errors[:20]))
         sys.exit(f"{len(errors)} entr(ies) do not survive being written to the patch. "

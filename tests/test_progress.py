@@ -97,7 +97,7 @@ def test_restore_refuses_a_broken_or_unknown_backup(project):
     assert store(project) == {"Hi": TH}
 
 
-@pytest.mark.parametrize("bad", ["{", "3", '["a"]', '{"Hi": 3}', "[{}]"])
+@pytest.mark.parametrize("bad", ["{", "3", '["a"]', '{"Hi": 3}', "[{}]", '[["Hi", "x"]]', "[[]]"])
 def test_malformed_batch_is_a_message(project, bad):
     r = merge(project, bad)
     assert r.returncode == 1 and "batch.json" in r.stderr
@@ -125,3 +125,14 @@ def test_forget_really_causes_a_new_translation(project):
     assert again.lookup("Hi") is None and again.lookup("It\u2019s") is not None
     assert "Hi" not in store(project)
     assert run(project, "forget", "--source", "Hi", script="translation_memory.py").returncode != 0
+
+
+def test_a_string_moved_to_allow_identical_stops_being_a_failure(project):
+    assert merge(project, {"Hi": "Hi"}).returncode == 1
+    assert "1 string(s) attempted" in run(project, "failures").stdout
+    profile = json.loads((project / "profile.json").read_text(encoding="utf-8"))
+    profile["validation"]["allow_identical"].append("Hi")
+    (project / "profile.json").write_text(json.dumps(profile), encoding="utf-8")
+    assert "0 string(s) attempted" in run(project, "failures").stdout
+    merge(project, {"It\u2019s": TH})
+    assert store(project, "failures.json") == {}

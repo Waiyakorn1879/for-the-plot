@@ -518,3 +518,17 @@ def test_render_lookup_leaves_allow_identical_alone():
                                         "validation": {"allow_identical": ["Maya"]}},
                                        nameplates={"Maya": "M"})
     assert "_x_keep = [u'Maya']" in rpy and "or text in _x_keep" in rpy
+
+
+def test_escaped_ui_text_builds_and_loses_its_backslash(tmp_path):
+    """`_('Don\\'t save')` is ordinary Ren'Py; the read-back check must not refuse it."""
+    texts = {"Don\\'t save": "N\\'oui", "caf\\u00e9 x": "y", "a \\[b": "c"}
+    for name, data in (("profile.json", {"language_id": "x"}), ("translations.json", texts),
+                       ("strings.json", [{"text": t, "kind": "ui"} for t in texts])):
+        (tmp_path / name).write_text(json.dumps(data), encoding="utf-8")
+    r = subprocess.run([sys.executable, str(SCRIPTS_DIR / "build_patch.py"), "--profile",
+                        str(tmp_path / "profile.json")], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    rpy = (tmp_path / "output" / "x_patch" / "02_x_strings.rpy").read_text(encoding="utf-8")
+    assert 'old "Don\'t save"\n    new "N\'oui"' in rpy
+    assert r.stdout.count("WARNING: screen string") == 2
