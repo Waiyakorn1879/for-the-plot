@@ -25,6 +25,7 @@ Usage:
   python qa_check.py --profile profile.json
   python qa_check.py --profile profile.json --technical-only
   python qa_check.py --profile profile.json --report qa_report.txt
+  python qa_check.py --profile profile.json --context 2    (neighbouring lines per finding)
 """
 import argparse
 import io
@@ -147,6 +148,49 @@ def near_condition_met(rule, ctx, groups, s, speakers=None):
     return True
 
 
+def ending_findings(strings, seen, rules, speakers):
+    """-> category-4 rows for over-used sentence endings.
+
+    `"endings": [{"name", "pattern", "max_share": 0.25, "max_run": 4,
+    "min_lines": 20}]` in the QA rules file. A pass that adds a particle to
+    "stiff" lines looks right one line at a time; only the distribution shows
+    that a third of the script now ends the same way. `seen(s)` is the text the
+    player gets for a line (the speaker's override first). Counts one speaker's share
+    of dialogue lines, and the longest run of consecutive lines in script order.
+    """
+    rows = sorted((s for s in strings if s["kind"] == "say" and seen(s)),
+                  key=lambda s: (s["file"], s["line"]))
+    out = []
+    for rule in rules:
+        # Closing punctuation and tags may follow the ending.
+        rx = re.compile(r"(?:" + rule["pattern"] + r")(?:\{[^}]*\}|\W)*$")
+        lines, hits, run, runs = defaultdict(int), defaultdict(list), [], []
+        for s in rows + [None]:
+            hit = s is not None and bool(rx.search(seen(s)))
+            if s is not None:
+                code = canon(speakers, s["speaker"])
+                lines[code] += 1
+                if hit:
+                    hits[code].append(s)
+            if run and (not hit or s["file"] != run[-1]["file"]):
+                runs.append(run)
+                run = []
+            if hit:
+                run.append(s)
+
+        def add(label, code, s):
+            out.append((f"ending {rule['name']}: {label}", code, s["file"], s["line"],
+                        s["text"], seen(s)))
+        for code, found in hits.items():
+            share = len(found) / lines[code]
+            if lines[code] >= rule.get("min_lines", 20) and share > rule.get("max_share", 0.25):
+                add(f"{share:.0%} of {lines[code]} lines", code, found[0])
+        for r in runs:
+            if len(r) > rule.get("max_run", 4):
+                add(f"{len(r)} lines in a row", r[0]["speaker"], r[0])
+    return out
+
+
 def technical_issues(text, tr, policy):
     """-> (labels, untranslated): every category-1 finding for one translation.
 
@@ -197,6 +241,9 @@ def main():
     ap.add_argument("--translations", help="translations JSON (overrides profile progress_file)")
     ap.add_argument("--technical-only", action="store_true",
                     help="run only category 1 (missing/tag/var) checks")
+    ap.add_argument("--context", type=int, default=0, metavar="N",
+                    help="print N extracted lines before and after each finding, to judge "
+                         "who is being spoken to (extract with --no-dedupe or repeats are missing)")
     ap.add_argument("--report", help="also write the report to this file")
     args = ap.parse_args()
 
@@ -375,6 +422,13 @@ def main():
                 categories[4].append((f"must_use?:{','.join(absent[:3])}",
                                       speaker, file, line, text, tr))
 
+    if not args.technical_only:
+        def seen_by_player(s):
+            return (overrides.get((s["speaker"], s["text"])) or trans.get(s["text"])
+                    or trans_alt.get(norm_key(s["text"]), ("", ""))[1])
+        categories[4].extend(ending_findings(
+            strings, seen_by_player, qa_conf.get("endings", []), speakers))
+
     # ── Speaker overrides: category 1 ───────────────────────────────────────
     # Every override ships and wins over the dictionary at runtime, so each one
     # is checked — including one no extracted line maps to any more.
@@ -390,6 +444,7 @@ def main():
     # ── Report ──────────────────────────────────────────────────────────────
     out = io.StringIO()
     SEP = "=" * 72
+    nearby = ContextIndex(strings, args.context)
 
     def emit(line=""):
         print(line)
@@ -407,6 +462,11 @@ def main():
             emit(f"  [{kind}]  spk={spk}  {file}:{ln}")
             emit(f"    EN: {eng[:80]}")
             emit(f"    TR: {tr[:90]}")
+            if args.context:
+                nearby.window = args.context
+                for w in nearby.get_window(file, ln):
+                    mark = ">" if w["line"] == ln else " "
+                    emit(f"      {mark} {w['line']:>6} {w['speaker']}: {w['text'][:90]}")
 
     emit()
     emit("#" * 72)

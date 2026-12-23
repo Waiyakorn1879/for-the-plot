@@ -21,6 +21,9 @@ When `language_id` is `thai`, the prompt and QA both know the gender grammar:
 
 - Use `thai_text.replace_word` in edit scripts, never `\b` or `[ะ-์]` lookarounds: Thai has no spaces, and that range contains the leading vowels เ แ โ ใ ไ, so it blocks a valid pronoun stuck to the next word (`แกเอง`).
 - Pronouns are often the first letters of unrelated words (`แก` in `แกง`, `กู` in `กูเกิล`). List exclusions explicitly (`not_before`, `not_after`), never as a character class.
+- Watch `นะ` with an `endings` rule ([qa.md](../qa.md), *Distribution*). About 17% of lines read naturally on one project; 32% read like a script. A bare-ending complaint is not a reason to add it everywhere.
+- Common literal renderings to list in `qa_rules.json` for review: `ดังนั้น` for a spoken "So...", `ได้โปรด` for "please", `โอ้พระเจ้า` for "Oh my god".
+- Counting particles: `หรอ` is inside `หรอก` and part of `เหรอ`. Exclude those before believing a count.
 - When tuning a QA scanner, bias toward noise, never toward silence: [qa.md](../qa.md) has the `คุณอา` / `คุณอายุ` example that cost a real project a backward fix.
 
 ## Fonts and layout
@@ -35,7 +38,8 @@ Values from the Eternum profile (`examples/eternum-thai/profile.json`); treat th
 ## Line breaking and rendering (v1.6.5)
 
 - **Ren'Py wraps only at spaces.** In fixed-width boxes (tutorials, phone bubbles) Thai overflows. Insert a space at word boundaries every ~30 characters with `pythainlp.word_tokenize` for UI boxes; dialogue is fine with the translator's own phrase spacing.
-- **Zero-width characters** (ZWSP etc.) are missing from common Thai fonts and show as tofu. Check the font's cmap before using any invisible character, including for watermarks.
+- **Zero-width characters** (ZWSP etc.) are missing from common Thai fonts and show as tofu. Check the font's cmap before using any invisible character, including for watermarks. With a glyph for it in the font, a ZWSP between words is a better break point than a visible space.
+- **Tone marks over upper vowels can vanish** on an engine without a text shaper, with every font. Test `ที่ นี้ ผู้ ป้ำ` on screen before batch 1; the workaround is in [patching.md](../patching.md), *Scripts the engine cannot shape*.
 - **Do not use `kerning`** (it detaches vowels and tone marks) and avoid faux bold on small text. Map *every* font the game references (scan the decompiled sources) to the Thai files; tiny styles (phone comments, achievements) need a `translate <lang> style <name>: size N` block.
 - **PIL without libraqm cannot shape Thai**; render promo text in a browser or reuse real screenshots. Image-generation models mangle Thai text.
 - Register belongs to the speaker pair *and* mood (กู/มึง in anger, ฉัน/นาย when calm); ค่ะ/คะ/ครับ follow speaker gender and addressee authority. A spelling-ban list in `qa_rules.json` is cheap and very effective.

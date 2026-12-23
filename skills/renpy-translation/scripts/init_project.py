@@ -40,6 +40,11 @@ and uninstalls by deleting that one folder.
 
 ## How to resume in a new session
 
+Scaffolded with For the Plot **v{version}**. Before each work session compare that
+with the installed plugin and with upstream's CHANGELOG; a project that stays on an
+old version misses fixes to the extractor and the gates. Update this line when you
+upgrade.
+
 The pipeline scripts were at `{scripts}` when this project was scaffolded.
 **Re-check that path if it stops working** — a plugin install directory moves
 on update, and this file is meant to outlive many sessions. Set `SCRIPTS` to
@@ -231,6 +236,8 @@ QA_RULES_JSON = {
 GITIGNORE = """# Game text — never commit or publish any of this.
 decompiled/
 strings.json
+*_skipped.txt
+coverage*.txt
 translations.json
 speaker_translations.json
 speaker_translations_todo.json
@@ -245,6 +252,15 @@ QC/
 *.ttf
 *.otf
 """
+
+
+def tool_version():
+    """The plugin version, or "unknown" when the scripts were copied out alone."""
+    try:
+        manifest = Path(__file__).resolve().parents[3] / ".claude-plugin" / "plugin.json"
+        return json.loads(manifest.read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError, IndexError):
+        return "unknown"
 
 
 def build_profile(name, language_id, language_name, output_dir, variant=None):
@@ -343,7 +359,7 @@ def main():
         # Absolute: the file map is read from other sessions and other shells,
         # where a path relative to today's cwd means nothing.
         "game": game.resolve().as_posix(), "output_dir": args.output_dir,
-        "scripts": Path(__file__).parent.as_posix(),
+        "scripts": Path(__file__).parent.as_posix(), "version": tool_version(),
     }
 
     written = []
@@ -386,6 +402,7 @@ def main():
 Next:
   1. Decompile the game's .rpa/.rpyc into decompiled/   (references/decompiling.md)
   2. python {fields['scripts']}/extract_strings.py --profile profile.json --screens
+     then coverage_scan.py --profile profile.json   (what extraction did not see)
   3. Fill in profile.json -> speakers and keep_untranslated, and
      translation-guide.md, by interviewing whoever knows the game
      (references/game-profile.md)

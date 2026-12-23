@@ -27,11 +27,13 @@ Full workflow for translating a Ren'Py visual novel into any target language. Wo
 
 Start a new project with `python init_project.py --game <path> --language <id>`: it creates the working folder beside the game with a wired-up `profile.json`, a style-guide skeleton, `qa_rules.json`, a `.gitignore` that keeps game text out of version control, and **`TRANSLATION.md`** — the project's own always-loaded instruction file, with harness stubs (`CLAUDE.md`/`AGENTS.md`/`GEMINI.md`) pointing at it. A translation runs for hundreds of batches across many sessions; rules that live only in chat history get re-broken within ten batches.
 
+**Never report "100% translated" from the extractor's totals.** They count what the extractor recognised. Run `coverage_scan.py` after extracting, and look at the running game, main menu first, before calling anything complete (`references/verify-in-engine.md`, *Release smoke checklist*).
+
 Read the reference file for a phase **when you reach it** — don't preload everything. For GUI text (screens, menus) extract with `--screens`; for text built dynamically in Python (phone/chat/feed subsystems) see `references/custom-subsystems.md` and scope it with the user early.
 
 ## Beyond Ren'Py, beyond Claude Code
 
-Ren'Py is this skill's primary purpose and the only shipped engine adapter — but only `extract_strings.py`, `build_patch.py`, and four reference docs actually know what Ren'Py is. Everything else (profile system, progress store, TM, QA, token parity) is engine-neutral. `references/engine-seam.md` states the two file contracts at that boundary, so another engine means writing two programs and changing nothing else.
+Ren'Py is this skill's primary purpose and the only shipped engine adapter — but only `extract_strings.py`, `coverage_scan.py`, `build_patch.py`, and four reference docs actually know what Ren'Py is. Everything else (profile system, progress store, TM, QA, token parity) is engine-neutral. `references/engine-seam.md` states the two file contracts at that boundary, so another engine means writing two programs and changing nothing else.
 
 Likewise, none of the tooling requires Claude Code. `PLAYBOOK.md` is the same workflow written for any assistant, and `AGENTS.md` at the repo root routes other agentic tools to it. When a user asks about running this outside Claude Code, point them at `PLAYBOOK.md`.
 
@@ -84,9 +86,10 @@ In Claude Code they live in `${CLAUDE_PLUGIN_ROOT}/skills/renpy-translation/scri
 | Script | Purpose |
 |---|---|
 | `init_project.py` | scaffold a project folder (`--game`, `--language`, `--name`, `--dir`, `--force`) |
-| `extract_strings.py` | `.rpy` sources → `strings.json` (`--src`, `--out`, `--no-dedupe`, `--screens` for GUI/`_()` strings) |
+| `extract_strings.py` | `.rpy` sources → `strings.json` (`--src`, `--out`, `--no-dedupe`, `--screens` for GUI/`_()` strings, `--calls f,g` for text passed to Python functions) |
+| `coverage_scan.py` | what extraction missed: literals in the sources that are not in `strings.json` (`--profile`, `--report`, `--all`) |
 | `translate_api.py` | bulk translation → progress JSON (`--profile`; providers: deepseek / openai-compatible / gemini / anthropic / claude-cli) |
-| `qa_check.py` | technical + declarative register checks (`--profile`, `--technical-only`, `--report`) |
+| `qa_check.py` | technical + declarative register checks (`--profile`, `--technical-only`, `--report`, `--context N`) |
 | `build_patch.py` | progress JSON → patch files (`--profile`, `--translations`, `--strings`, `--out`, `--split-size`) |
 | `translation_memory.py` | Translation Memory cache + tooling (`stats` / `export` / `import` / `clean`, all `--profile`) |
 | `relationships.py` | addressee resolution + the who-speaks-to-whom report (`--profile`, `--strings`, `--report`) |

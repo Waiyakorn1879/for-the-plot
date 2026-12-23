@@ -39,8 +39,12 @@ def configure_console():
 
 # ---- canonical token regexes -------------------------------------------
 # Single home for these; translate_api.py and qa_check.py both import them.
-VAR_RE = re.compile(r"\[[^\]]+\]")          # Ren'Py interpolation: [mc_name]
-TAG_RE = re.compile(r"\{[^}]+\}")           # text tags: {i}, {/b}, {w=0.5}
+# `[[` and `{{` are how a script writes a literal bracket: `[[you]` is the word
+# "[you]" on screen, to be translated, while `[[[you]` is a bracket and a variable.
+_VAR = r"(?:(?<!\[)|(?<=(?<!\[)\[\[))\[(?!\[)[^\]]+\]"
+_TAG = r"(?:(?<!\{)|(?<=(?<!\{)\{\{))\{(?!\{)[^}]+\}"
+VAR_RE = re.compile(_VAR)                   # Ren'Py interpolation: [mc_name]
+TAG_RE = re.compile(_TAG)                   # text tags: {i}, {/b}, {w=0.5}
 ESC_RE = re.compile(r'\\[n"\'\\]')          # escapes: \n \" \' \\
 PCT_RE = re.compile(r"%%")                  # literal percent in a % format string
 
@@ -52,7 +56,7 @@ def norm_key(text):
 
 
 # Every token that must survive a text edit untouched.
-_TOKEN_RE = re.compile(r"\[[^\]]+\]|\{[^}]+\}|\\[n\"'\\]|%%")
+_TOKEN_RE = re.compile(_VAR + "|" + _TAG + r"|\[\[|\{\{|\\[n\"'\\]|%%")
 
 
 def mask_tokens(text):
@@ -78,7 +82,7 @@ def unmask_tokens(text, toks):
 
 
 # Everything that carries no translatable content on its own.
-_VAR_TAG_RE = re.compile(r"\[[^\]]+\]|\{[^}]+\}")
+_VAR_TAG_RE = re.compile(_VAR + "|" + _TAG)
 
 # Ren'Py text tags that take a matching {/close}. Everything else — {w}, {p},
 # {nw}, {fast}, {clear}, {image=...}, {space=N}, {a=...} link targets and any

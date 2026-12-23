@@ -274,12 +274,49 @@ class TestProfileDrivenRuntime:
     def test_nameplate_patterns_use_base_lookup(self):
         profile = dict(self.BASE, nameplate_patterns=[{"suffix": "'s Echo", "format": "echo {base}"}])
         rpy = build_patch.build_filter_rpy(profile, nameplates={"Ann": "แอน"})
-        ns = {}
-        code = self.python_of(rpy).split("def _thai_apply_nameplates")[0]
-        exec(code.split("# Character nameplates")[-1].split("_thai_nameplates = ", 1)[0] and
-             "_thai_nameplates = " + code.split("_thai_nameplates = ", 1)[1], ns)
-        assert ns["_thai_translate_who"]("Ann's Echo") == "echo แอน"
-        assert ns["_thai_translate_who"]("Bob") == "Bob"
+        env, ann = self.run_nameplates(rpy)
+        assert env["_thai_translate_who"]("Ann's Echo") == "echo แอน"
+        assert env["_thai_translate_who"]("Bob") == "Bob"
+
+    @classmethod
+    def run_nameplates(cls, rpy, language="thai"):
+        """Run the nameplate and render-lookup blocks against stand-ins for the engine."""
+        import types
+
+        class ADVCharacter:
+            name = "Ann"
+
+            def prefix_suffix(self, thing, prefix, body, suffix):
+                return prefix + body + suffix
+        renpy = types.SimpleNamespace(
+            character=types.SimpleNamespace(ADVCharacter=ADVCharacter),
+            game=types.SimpleNamespace(preferences=types.SimpleNamespace(language=language)))
+        env = {"renpy": renpy, "config": types.SimpleNamespace(replace_text=None),
+               "_thai_translations": {"Phone title": "หัวเรื่อง"}}
+        code = cls.python_of(rpy)
+        exec(code[code.index("    _thai_nameplates = ") if "    _thai_nameplates = " in code
+                  else code.index("_thai_nameplates = "):], env)
+        return env, ADVCharacter()
+
+    def test_nameplates_leave_character_name_alone(self):
+        """Games hash and compare Character.name; renaming it broke lookups."""
+        rpy = build_patch.build_filter_rpy(self.BASE, nameplates={"Ann": "แอน"})
+        assert ".name = " not in rpy and "show_display_say = " not in rpy
+        _, ann = self.run_nameplates(rpy)
+        assert ann.prefix_suffix("who", "", "Ann", ":") == "แอน:"
+        assert ann.prefix_suffix("what", "", "Ann", "") == "Ann"
+        assert ann.name == "Ann"
+        _, ann = self.run_nameplates(rpy, language=None)
+        assert ann.prefix_suffix("who", "", "Ann", ":") == "Ann:"
+
+    def test_render_lookup_is_opt_in(self):
+        assert "replace_text" not in build_patch.build_filter_rpy(self.BASE)
+        rpy = build_patch.build_filter_rpy(dict(self.BASE, render_lookup=True),
+                                           nameplates={"Ann": "แอน"})
+        env, _ = self.run_nameplates(rpy)
+        look = env["config"].replace_text
+        assert look("Phone title") == look("PHONE TITLE") == "หัวเรื่อง"
+        assert look("Ann") == "แอน" and look("Other") == "Other"
 
 
 class TestHandEditWarning:
@@ -344,7 +381,7 @@ def test_alternates_are_emitted_and_load_as_the_same_translation():
     tr = {"It’s late.": "A", "Plain.": "B", "Don't.": "C"}
     sp = {("a", "It’s late."): "A2"}
     files = dict(bp.build_dict_rpy(tr, "x", "X", chunk=2, speaker_translations=sp))
-    assert "alternate apostrophe" in files[0] and "alternate apostrophe" not in files[1]
+    assert "alternate spellings" in files[0] and "alternate spellings" not in files[1]
     ns = {"_x_translations": {}, "_x_speaker_translations": {}}
     for content in files.values():
         body = content.split("init 0 python:\n", 1)[1]
@@ -366,3 +403,64 @@ def test_layout_flag(tmp_path):
                         "--profile", str(tmp_path / "profile.json"), *extra],
                        check=True, capture_output=True, text=True, encoding="utf-8")
         assert (tmp_path / "out" / where / "00_french_filter.rpy").is_file()
+
+
+def test_text_both_spoken_and_drawn_reaches_both_mechanisms(tmp_path):
+    (tmp_path / "profile.json").write_text(json.dumps({
+        "language_id": "french", "progress_file": "tr.json"}), encoding="utf-8")
+    (tmp_path / "tr.json").write_text(json.dumps(
+        {"Yes": "Oui", "No": "Non", "Quit": "Quitter"}), encoding="utf-8")
+    (tmp_path / "strings.json").write_text(json.dumps([
+        {"text": "Yes", "kind": "say", "also_ui": True},
+        {"text": "No", "kind": "screen", "also_say": True},
+        {"text": "Quit", "kind": "ui"}]), encoding="utf-8")
+    subprocess.run([sys.executable, str(SCRIPTS_DIR / "build_patch.py"), "--profile",
+                    str(tmp_path / "profile.json")], check=True, capture_output=True)
+    out = tmp_path / "output" / "french_patch"
+    spoken = (out / "01_french_dict.rpy").read_text(encoding="utf-8")
+    drawn = (out / "02_french_strings.rpy").read_text(encoding="utf-8")
+    assert "u'Yes'" in spoken and "u'No'" in spoken and "u'Quit'" not in spoken
+    assert all(f'old "{t}"' in drawn for t in ("Yes", "No", "Quit"))
+
+
+def test_two_spellings_of_one_ui_string_emit_one_old():
+    """A second `old` for the same string stops Ren'Py at launch."""
+    out = build_patch.build_strings_rpy({'Say \\"x\\"': "A", 'Say "x"': "B"}, "french", "French")
+    assert out.count("    old ") == 1
+
+
+def test_font_follows_the_language_both_ways():
+    """The map and styles once stayed on for players who went back to English."""
+    import types
+    rpy = build_patch.build_filter_rpy({
+        "language_id": "thai", "font": {"regular": "T.ttf", "replace_fonts": ["G.ttf", "H.ttf"],
+                                        "base_sizes": {"say_dialogue": 20}, "size_scale": 1.5}})
+    block = rpy.split("init 2001 python:\n")[1].split("\ninit ")[0]
+    prefs = types.SimpleNamespace(language="thai")
+    say = types.SimpleNamespace(font="G.ttf", size=20)
+    own = ("game_bold.ttf", False, False)
+    config = types.SimpleNamespace(font_replacement_map={("H.ttf", True, False): own},
+                                   start_callbacks=[], after_load_callbacks=[])
+    rebuilt = []
+    env = {"config": config, "style": types.SimpleNamespace(say_dialogue=say),
+           "renpy": types.SimpleNamespace(
+               change_language=lambda lang, *a: setattr(prefs, "language", lang),
+               style=types.SimpleNamespace(rebuild=lambda: rebuilt.append(say.font)),
+               game=types.SimpleNamespace(preferences=prefs))}
+    exec("\n".join(l[4:] for l in block.split("\n")), env)
+    assert say.font == "G.ttf", "styles must not change at init"
+    switch = env["renpy"].change_language
+    for _ in range(2):
+        switch("thai")
+        switch("thai", True)
+        assert (say.font, say.size) == ("T.ttf", 30)
+        assert config.font_replacement_map[("G.ttf", False, False)] == ("T.ttf", False, False)
+        assert config.font_replacement_map[("H.ttf", True, False)] == ("T.ttf", False, False)
+        say.font = "G.ttf"      # the engine restores its backup
+        switch(None)
+        assert config.font_replacement_map == {("H.ttf", True, False): own}
+    assert rebuilt == ["T.ttf", "G.ttf"] * 2    # after the swap, once per change
+
+
+def test_double_space_key_gets_its_folded_form():
+    assert build_patch.alternate_spellings(["Wait.  What?"]) == {"Wait. What?": "Wait.  What?"}

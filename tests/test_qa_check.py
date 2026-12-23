@@ -636,3 +636,24 @@ def test_bad_style_rule_stops(tmp_path):
     p = run_qa(tmp_path, [say("a", "mc", 1)], {"a": "α"},
                profile_extra={"style_rules": [{"name": "x"}]})
     assert p.returncode != 0 and "style_rules" in (p.stderr + p.stdout)
+
+
+def test_ending_density_and_context(tmp_path):
+    lines = [{"text": f"line {i}", "speaker": "a", "file": "s.rpy", "line": i, "kind": "say"}
+             for i in range(1, 31)]
+    # 1-6 end in the particle (a run of six); 12 of 30 in total.
+    soft = set(range(1, 7)) | {10, 13, 16, 19, 22, 25}
+    tr = {s["text"]: "ไปนะ{/i}!" if s["line"] in soft else "ไปนะที่นี่" for s in lines}
+    (tmp_path / "strings.json").write_text(json.dumps(lines), encoding="utf-8")
+    (tmp_path / "tr.json").write_text(json.dumps(tr), encoding="utf-8")
+    (tmp_path / "rules.json").write_text(json.dumps(
+        {"endings": [{"name": "na", "pattern": "นะ", "max_share": 0.3, "max_run": 4}]}), encoding="utf-8")
+    (tmp_path / "profile.json").write_text(json.dumps(
+        {"language_id": "x", "progress_file": "tr.json", "qa_rules_file": "rules.json"}), encoding="utf-8")
+    proc = subprocess.run([sys.executable, str(SCRIPTS_DIR / "qa_check.py"), "--profile",
+                           str(tmp_path / "profile.json"), "--context", "1"],
+                          capture_output=True, text=True, encoding="utf-8")
+    assert "[ending na: 40% of 30 lines]" in proc.stdout
+    assert "[ending na: 6 lines in a row]  spk=a  s.rpy:1" in proc.stdout
+    assert proc.stdout.count("ending na") == 2
+    assert ">      1 a: line 1" in proc.stdout and "       2 a: line 2" in proc.stdout

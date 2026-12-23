@@ -168,6 +168,21 @@ Also run `find_twins.py --profile profile.json` before building: it fails while 
 - **Writing conventions.** For a language with a module in `scripts/langs/` (Chinese today) QA adds its findings, `orthography.py --write` fixes the mechanical ones, and the locale file lists them: [locales/chinese.md](locales/chinese.md).
 - **Language-specific edit helpers** live in the locale file (Thai: `thai_text.replace_word`, see [locales/thai.md](locales/thai.md)).
 
+## Distribution: sentence endings
+
+A pass that *adds* something to many lines (a soft particle, a politeness marker) looks right line by line and wrong as a whole. One project's particle pass took a single ending from about 750 uses to 7,500, a third of the script, with 13 consecutive lines ending alike. Declare the endings to watch in the `qa_rules_file`:
+
+```json
+"endings": [{"name": "soft particle", "pattern": "นะ", "max_share": 0.25, "max_run": 4, "min_lines": 20}]
+```
+
+QA reports (category 4, review) every speaker above `max_share` of their lines, and every run of consecutive lines longer than `max_run`. Set the cap **before** the pass. After a pass that *removes* text, scan for dangling endings and trailing spaces.
+
+## Judging a finding, and a reviewer
+
+- `qa_check.py --context 2` prints the neighbouring lines under each finding. Use it for pronoun candidates: read who is being addressed, then fix only the confirmed lines. On one project 18 of 57 candidates were real. Record what you learned as a `relationships.declared` scope (`"lines": [n, n]` for a single line), so QA and the prompt both use it.
+- **Reproduce a reviewer's number before changing any text.** Reviews, from a person or a model, are cheap and useful and often partly wrong. A reported "1,385 inconsistent particles" was the same letters inside another word. Write the one-line count first, and check that the proposed rule is not already in the style guide.
+
 ## Speaker overrides
 
 `speaker_translations.json` (see `speaker_overrides.py`) is part of what QA checks. Every override gets the category-1 checks and is reported with an `OVERRIDE` prefix; register rules judge a speaker on their override when one exists, and on the dictionary entry otherwise. `build_patch.py` applies the same gate and leaves a failing override out of the patch, so that line falls back to the dictionary translation.

@@ -53,6 +53,8 @@ The `to` map is the important part: a pronoun is a property of the **pair**. Dec
 
 Two limits worth knowing before you read the numbers. The vocative tier essentially never resolves *to the protagonist*, because most games render the player's name as a `[variable]` and a player-chosen name cannot be listed in `called` — lines addressed to the MC lean entirely on the dyad and declared tiers. And the dyad tier sees who *speaks* in a scene, not who is *present*: a third character standing there silently is invisible to it. Both are what `declared` scopes are for.
 
+For a single misjudged line, a scope with `"lines": [n, n]` is the per-line override.
+
 Run the report early — before batch 1, right after the speakers are filled in:
 
 ```

@@ -6,6 +6,13 @@ Text produced by game-specific Python code — chat messages assembled in functi
 
 > Editor warning: use a code editor (VS Code, Notepad++). Word, Google Docs, and chat apps silently replace straight quotes `"` with curly ones `“ ”`, which crashes Ren'Py. If you pasted text from one of those, retype the quotes.
 
+## Step 0: Try the two cheap routes first
+
+1. If the text is a literal argument (`new_message("...")`), extract it with `extract_strings.py --calls new_message`. Ren'Py translates any whole string it draws, so it usually needs no wrapper at all.
+2. If the game upper-cases the text before drawing it, set `render_lookup` in the profile (`patching.md`).
+
+Check the subsystem on screen. Write a wrapper only for what is still in the original language.
+
 ## Step 1: Find the producers
 
 Search the decompiled sources for the subsystem's screen, then trace where its display text comes from. You're looking for the **functions that fill the data the screen renders**. They come in two shapes:

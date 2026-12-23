@@ -364,28 +364,47 @@ init 2001 python:
                 except Exception:
                     pass
 
+    _{ident}_own_font_map = {{}}
+
     def _{ident}_apply_font_map():
-        # font_replacement_map: when these fonts would render target-language
-        # chars, substitute the target font instead.
+        # Send the game's fonts to the target font, in {lang_name} only: the map
+        # applies to every character drawn, so it must be undone for other languages.
+        active = renpy.game.preferences.language == "{lang}"
         for f in _{ident.upper()}_REPLACE_FONTS:
             for bold in (True, False):
                 for italic in (True, False):
                     # Map to the real Bold (or Bold Italic) file; clear the synthetic
                     # bold/italic flags so we don't double-bold an already-bold font.
                     tgt = _{ident.upper()}_FONT_ITALIC if italic else _{ident.upper()}_FONT
-                    config.font_replacement_map[(f, bold, italic)] = (tgt, False, False)
+                    key = (f, bold, italic)
+                    ours = (tgt, False, False)
+                    current = config.font_replacement_map.get(key)
+                    if current != ours:
+                        _{ident}_own_font_map[key] = current
+                    if active:
+                        config.font_replacement_map[key] = ours
+                    elif current == ours:
+                        if _{ident}_own_font_map.get(key):
+                            config.font_replacement_map[key] = _{ident}_own_font_map[key]
+                        else:
+                            del config.font_replacement_map[key]
 
-    _{ident}_apply_font_map()
-    _{ident}_apply_font()
+    # Styles are never touched at init: Ren'Py backs them up right after it, and that
+    # backup is what brings the game's own fonts back on a language change.
     config.start_callbacks.append(_{ident}_apply_font)
     config.after_load_callbacks.append(_{ident}_apply_font)
-    # Hook language change to re-apply
+    # Hook language change to re-apply. Styles changed after the engine built them
+    # show only once rebuilt. (config.change_language_callbacks would run before the
+    # engine's own rebuild, but Ren'Py 8.5 no longer calls it.)
+    _{ident}_font_language = [None]
     _prev_change_language = renpy.change_language
     def _{ident}_change_language(lang, force=False):
         result = _prev_change_language(lang, force) if force else _prev_change_language(lang)
+        _{ident}_apply_font_map()
         _{ident}_apply_font()
-        if '_{ident}_apply_nameplates' in globals():
-            _{ident}_apply_nameplates()
+        if _{ident}_font_language[0] != lang:
+            _{ident}_font_language[0] = lang
+            renpy.style.rebuild()
         return result
     renpy.change_language = _{ident}_change_language
 ''')
@@ -424,30 +443,52 @@ init 2002 python:
                 return fmt.replace(u"{{base}}", _{ident}_nameplates.get(base, base))
         return who
 
-    def _{ident}_apply_nameplates():
-        is_active = (renpy.game.preferences.language == "{lang}")
-        for k, v in list(renpy.store.__dict__.items()):
-            if isinstance(v, renpy.character.ADVCharacter):
-                if not hasattr(v, "_{ident}_orig_name"):
-                    v._{ident}_orig_name = v.name
-                if is_active:
-                    orig = v._{ident}_orig_name
-                    if orig is not None:
-                        v.name = _{ident}_translate_who(orig)
-                else:
-                    if hasattr(v, "_{ident}_orig_name"):
-                        v.name = v._{ident}_orig_name
+    # Every say line (ADV, NVL, history) builds its name here. Character.name is
+    # never changed: games compare it, hash it and key relationship tables on it.
+    # (Patching renpy.character.show_display_say does nothing: the store took its
+    # own reference to that function before any game code ran.)
+    _{ident}_orig_prefix_suffix = renpy.character.ADVCharacter.prefix_suffix
+    def _{ident}_prefix_suffix(self, thing, prefix, body, suffix):
+        if thing == "who" and renpy.game.preferences.language == "{lang}":
+            body = _{ident}_translate_who(body)
+        return _{ident}_orig_prefix_suffix(self, thing, prefix, body, suffix)
+    renpy.character.ADVCharacter.prefix_suffix = _{ident}_prefix_suffix
+''')
 
-    _orig_show_display_say = renpy.character.show_display_say
-    def _{ident}_show_display_say(who, what, *args, **kwargs):
-        if renpy.game.preferences.language == "{lang}" and who:
-            who = _{ident}_translate_who(who)
-        return _orig_show_display_say(who, what, *args, **kwargs)
-    renpy.character.show_display_say = _{ident}_show_display_say
+    # Opt-in: text that reaches the screen by a route neither the say filter nor
+    # `translate strings` sees (joined, upper-cased or formatted in Python, names
+    # drawn outside the say box). Ren'Py hands replace_text one run of text
+    # between tags at a time, so only whole runs can match.
+    if profile.get("render_lookup"):
+        who = f"_{ident}_translate_who(text)" if nameplates else "text"
+        parts.append(f'''
+# Render-time lookup (profile: render_lookup)
+init 2003 python:
+    _{ident}_upper = {{}}
+    _{ident}_prev_replace_text = config.replace_text
 
-    _{ident}_apply_nameplates()
-    config.start_callbacks.append(_{ident}_apply_nameplates)
-    config.after_load_callbacks.append(_{ident}_apply_nameplates)
+    def _{ident}_render_lookup(text):
+        if renpy.game.preferences.language != "{lang}":
+            return text
+        if text in _{ident}_translations:
+            return _{ident}_translations[text]
+        if text != text.lower() and text == text.upper():
+            if not _{ident}_upper:
+                for k, v in _{ident}_translations.items():
+                    _{ident}_upper.setdefault(k.upper(), v)
+            if text in _{ident}_upper:
+                return _{ident}_upper[text]
+        return {who}
+
+    def _{ident}_replace_text(text):
+        try:
+            text = _{ident}_render_lookup(text)
+        except Exception:
+            pass
+        if _{ident}_prev_replace_text:
+            return _{ident}_prev_replace_text(text)
+        return text
+    config.replace_text = _{ident}_replace_text
 ''')
 
     # renpy.input hook: translated prompts, and variables derived from what the
@@ -532,7 +573,8 @@ def alternate_spellings(keys):
 
     The runtime filter matches a line exactly, so a key typed with a straight
     apostrophe misses a script line that uses a curly one (and the reverse) and
-    the player sees English. For each key, the same text with its apostrophes
+    the player sees English. Ren'Py also folds runs of spaces in dialogue into one,
+    so a key with a double space needs its folded form. For each key, the same text with its apostrophes
     the other way round is emitted as well, unless that spelling is already a
     key of its own: an entry someone wrote always wins, and two real keys that
     disagree are still `find_twins.py`'s job. Escaped-quote spellings need
@@ -542,7 +584,9 @@ def alternate_spellings(keys):
     taken = {_runtime_form(k) for k in keys}
     out = {}
     for key in keys:
-        for alt in (key.replace("’", "'"), _STRAIGHT_APOS_RE.sub("’", key)):
+        folded = re.sub(r" {2,}", " ", key)
+        for alt in (folded, folded.replace("’", "'"), _STRAIGHT_APOS_RE.sub("’", folded),
+                    key.replace("’", "'"), _STRAIGHT_APOS_RE.sub("’", key)):
             if _runtime_form(alt) not in taken:
                 taken.add(_runtime_form(alt))
                 out[alt] = key
@@ -585,7 +629,7 @@ def build_dict_rpy(translations, ident, lang_name, chunk=None, speaker_translati
         # alternate_spellings). A separate block, in the first file only, so
         # the entries above stay byte-identical to what a project authored.
         if fi == 0 and alternates:
-            lines.append(f"\n    # alternate apostrophe spellings of keys above\n"
+            lines.append(f"\n    # alternate spellings (apostrophe, folded spaces) of keys above\n"
                          f"    _{ident}_translations.update({{\n")
             for alt, eng in alternates.items():
                 lines.append(f"        {py2_unicode_repr(alt)}: {py2_unicode_repr(translations[eng])},\n")
@@ -606,8 +650,15 @@ def build_strings_rpy(strings_translations, lang, lang_name):
         "# DO NOT EDIT BY HAND\n\n",
         f"translate {lang} strings:\n",
     ]
+    seen = set()
     for eng, tr in strings_translations.items():
-        lines.append(f"\n    old {renpy_source_literal(eng)}\n")
+        # Two source spellings can be one string to the engine, which refuses to
+        # start on a second `old` for it.
+        old = renpy_source_literal(eng)
+        if old in seen:
+            continue
+        seen.add(old)
+        lines.append(f"\n    old {old}\n")
         lines.append(f"    new {renpy_string_literal(tr)}\n")
     return "".join(lines)
 
@@ -645,14 +696,19 @@ def main():
     # Route screen/ui kinds (which the say filter can't reach) into a
     # translate-strings file, when kind metadata is available.
     strings_path = Path(args.strings) if args.strings else base / profile.get("strings_file", "strings.json")
-    strings_translations = {}
+    strings_translations, spoken = {}, set()
     if strings_path.is_file():
         entries = json.loads(strings_path.read_text(encoding="utf-8"))
         for e in entries:
-            if e.get("kind") in ("screen", "ui") and e["text"] in translations:
+            is_ui = e.get("kind") in ("screen", "ui")
+            if (is_ui or e.get("also_ui")) and e["text"] in translations:
                 strings_translations[e["text"]] = translations[e["text"]]
+            if not is_ui or e.get("also_say"):
+                spoken.add(e["text"])   # also reaches the say filter
+    # render_lookup reads the runtime dictionary, so it needs the UI strings too.
     dict_translations = {k: v for k, v in translations.items()
-                         if k not in strings_translations}
+                         if k not in strings_translations or k in spoken
+                         or profile.get("render_lookup")}
 
     # Load character nameplates if configured
     nameplates_path = base / profile.get("nameplates_file", "nameplates.json")

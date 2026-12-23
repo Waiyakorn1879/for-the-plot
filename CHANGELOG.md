@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.7.1
+
+From field reports on two finished projects (about 20,000 and 26,500 strings). Extractor results were compared on both games' scripts, and generated patches were run on Ren'Py 7.4.7, 8.0.2, 8.3.4 and 8.5.2.
+
+**Re-extract to benefit.** Existing translations keep their keys; the new strings show up as MISSING.
+
+- **Extractor gaps closed.** Each one was silent, or lost in a long warning:
+  - menu choices with arguments, `"Choice"(x=1):` and `"Choice" (1) if y:` (953 lines in one game, 323 in the other);
+  - narration at column 0, under a label whose body is not indented (215 lines in one game);
+  - `centered "..."` and `extend "..."`;
+  - in hand-written scripts: single-quoted, triple-quoted and multi-line strings, quoted speaker names (`"Bob" "Hi"`), dotted speakers (`ch.e`), trailing comments, conditions containing a colon, and in screens a `tooltip` later on the line or the second half of `"A" if x else "B"`.
+- **Font swap fixed.** On a first launch the target size was not applied, and players who switched back to the original language kept the target font (and, after a restart, its size). Fonts and sizes now follow the language in both directions. **Rebuild any patch whose profile has a `font` section.**
+- **`[[you]` and `{{x}` are literal brackets**, no longer checked as a variable or a tag, so a correct translation of them passes.
+- **A key containing a double space** also gets its single-space form: Ren'Py folds spaces in dialogue, so the original key never matched.
+- **`style`, `image` and `transform` blocks are skipped**, so `font "x.ttf"` is no longer read as a character called `font`.
+- **`extract_strings.py --calls new_message,add_reply`** extracts the literal arguments of named Python functions (phone messages, achievements). They ship as `translate strings` entries.
+- **New `coverage_scan.py`** lists every string literal in the sources that is not in `strings.json`, grouped by use. Extractor totals were never proof of coverage.
+- **Skipped lines go to `<strings>_skipped.txt` in full** (the console shows ten), and `.rpy` files in subfolders, which are not read, are now reported.
+- **Behaviour change: nameplates no longer rewrite `Character.name`.** Games that hash or compare names could break. Names are translated as each say line is built. A name the game draws itself now needs `render_lookup`; a name inside a sentence (`"Call [a.name]"`) stays in the original language. **Upgrading a patch players already use:** saves made with the old one can contain translated names (as dictionary keys, or in saved characters) that no longer match, so test an old save, or tell players to start fresh.
+- **New profile key `render_lookup`** (off by default): looks up text as it is drawn, including ALL-CAPS forms.
+- **A text that is both spoken and drawn** ("Yes" as a line and as a button) is now translated in both places. Before, only the first occurrence decided.
+- **Two spellings of one UI string** no longer produce a duplicate `old`, which stops Ren'Py at launch.
+- **`qa_check.py`:** `endings` rules report over-used sentence endings per speaker and in runs; `--context N` prints the neighbouring lines under each finding.
+- **`init_project.py`** records the plugin version in `TRANSLATION.md`, so a project on an old version is noticed. **Existing projects:** add `*_skipped.txt` and `coverage*.txt` to `.gitignore`; both hold game text.
+- **Docs:** save-folder safety for test runs, main-menu screenshot in the release checklist, rendering spike and pilot, engines with no text shaper, checking a reviewer's numbers, blanket register passes.
+- Not yet tooling: a font builder for unshaped scripts, per-segment keys for tagged text, soft wrapping for fixed boxes, a smoke-driver template, batch scripts for an external translator.
+
 ## 1.7.0
 
 **Style Rules Engine.** A style rule is defined once and enforced at both ends: the translation prompt tells the model, and QA checks the answer.

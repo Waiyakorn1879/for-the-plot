@@ -34,6 +34,8 @@ Every section is tagged. Know which rules you inherit and which you must rebuild
 | 6 | Patch | **[RE-DERIVE]** | `references/patching.md` |
 | 7 | Deploy | **[RE-DERIVE]** | `references/patching.md`, `references/verify-in-engine.md`, `references/release.md` |
 
+After phase 2, run `python scripts/coverage_scan.py --profile profile.json`: it lists the text extraction did not see. Before phase 4, run a **rendering spike and a pilot**: one target-script line on screen in the real engine, then about 200 lines across dialogue, a menu and a UI screen, built and looked at. Pipeline faults are cheap to fix at that point and expensive after 20,000 lines.
+
 Read the reference for a phase **when you reach it**; don't preload everything.
 
 Phase 0 is one command:
@@ -140,6 +142,9 @@ Full detail in `references/qa.md`. The parts that generalize:
 | Suppressing scanner false positives can hide real violations | `references/qa.md` |
 | One rendering per source line (runtime filter) | `SKILL.md`, `references/native-translate-blocks.md` |
 | Text built dynamically in Python is invisible to the extractor | `references/custom-subsystems.md` |
+| Extractor totals are not coverage: "N/N translated" can hide an English phone or menu | `references/extraction.md` |
+| A pass that adds a particle everywhere reads like a script | `references/qa.md` |
+| A test run can write into the player's real saves | `references/verify-in-engine.md` |
 | Line references drift when the game is re-decompiled | `references/decompiling.md` |
 | A pre-v1.5 `strings.json` has no scene labels, so addressee resolution loses a tier until you re-extract | `references/extraction.md` |
 | Untranslated output used to pass silently — now a hard failure | `references/qa.md` |

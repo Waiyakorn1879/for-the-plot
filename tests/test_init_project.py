@@ -147,3 +147,12 @@ def test_gitignore_excludes_overrides_and_backups(tmp_path):
     ignored = (project / ".gitignore").read_text(encoding="utf-8")
     for path in ("speaker_translations.json", "speaker_translations_todo.json", "*.bak-*"):
         assert path in ignored
+
+
+def test_tool_version(monkeypatch):
+    import re
+    import init_project
+    assert re.match(r"\d+\.\d+\.\d+$", init_project.tool_version())
+    # scripts copied out on their own, with no plugin folder above them
+    monkeypatch.setattr(init_project, "__file__", "/init_project.py")
+    assert init_project.tool_version() == "unknown"

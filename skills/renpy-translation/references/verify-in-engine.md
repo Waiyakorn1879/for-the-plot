@@ -5,6 +5,8 @@ Script QA cannot see a line that is well-formed, validated, and wrong for the sc
 ## Safety first
 - **Never run the game from the real install.** Make a test copy on the same drive: junctions or hard links of the game folder, then copy only your patch folder (`game/<lang>_patch/`) in.
 - **Redirect `APPDATA`** to a folder inside the copy before the *first* launch (lint counts). Ren'Py rewrites `persistent` and saves there; an unredirected launch touches the player's real ones.
+- **Prove the real saves were not touched.** List the player's real save folder (names, sizes, times) before the first run and compare after *every* run. Pass `--savedir <folder in the copy>` as well as redirecting `APPDATA`. An unattended run once left ten saves in a player's real folder, and weeks later they looked like a translation bug.
+- Type an obvious sentinel for the player's name (`__TEST__`), never a real-looking one. **Text that is stuck and identical in both languages comes from a save or `persistent`, not from the dictionary.**
 - Mute with `SDL_AUDIODRIVER=dummy`. `SDL_VIDEODRIVER=dummy` fails ("Invalid window"); a real GL window is needed.
 - Close only the test process afterwards: filter by `ExecutablePath` containing the test-copy path, never "all python.exe".
 
@@ -58,11 +60,11 @@ A `game/zz_*.rpy` driver appended to `config.periodic_callbacks` can do what a t
 
 All must pass before zipping (`release.md`). **A project once reached release-candidate without ever loading a save; its first external tester crashed within hours.**
 
-1. First launch: target language with no clicks; credit visible without visiting Options.
+1. First launch on a fresh profile: target language with no clicks, credit visible without visiting Options. **Take a screenshot of the main menu and read it**: every button in the target script. An untranslated menu in front of a finished story is the easiest large miss.
 2. Second launch (quit cleanly in between): target language from the start.
 3. Play, save, quit, load; and **save then load in the same session**.
-4. Load a save made with the unpatched game, patch installed afterwards.
-5. Switch to English and back (picker and toggle key); no stale text or fonts.
+4. Load a save made with the unpatched game, patch installed afterwards. `coverage_scan.py` is clean, or every remaining group is explained in the README.
+5. Switch to English and back (picker and toggle key); no stale text or fonts. Compare an English screenshot with the unpatched game, on the first launch and after a restart.
 6. Type a non-Latin player name (only a human can verify; put it on the tester list).
 7. Screens: settings, save/load pages, history, gallery, phone apps, achievements, tutorials, quit confirm.
 8. Uninstall by deleting the patch folder returns the game to English.

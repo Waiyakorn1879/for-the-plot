@@ -23,8 +23,9 @@ The generated filter contains nothing game-specific on its own. These profile ke
 
 | Key | Effect |
 |---|---|
-| `nameplates_file` | JSON `{speaker name: translated name}`; translates say-box names and `Character.name` |
+| `nameplates_file` | JSON `{speaker name: translated name}`; translates the name on every say line (ADV, NVL, history). `Character.name` itself is never changed |
 | `nameplate_patterns` | `[{"suffix": "'s Echo", "format": "... {base}"}]` — derived names; `{base}` is the name minus the suffix, looked up in the nameplates |
+| `render_lookup` | `true`: also look up text as it is drawn (dictionary, ALL-CAPS forms, then nameplates), for text the game joins or upper-cases in Python and for names drawn outside the say box. Only a whole run of text between tags can match. It cannot tell screens apart: a staff credit that is exactly a cast member's name is translated too, so check the credits |
 | `input_prompts_file` | JSON `{prompt: translation}` for `renpy.input` prompts |
 | `input_sync` | `[{"prompt": "What is your name?", "vars": {"short": "name[:2]"}}]` — after the player types, recompute variables from `name` (games that precompute forms of the protagonist's name) |
 | `store_defaults` | `{var: value}` seeded when undefined, so **scene replays** (gallery) don't `NameError` on variables only set during play. List only names the game never `default`s — a seeded name makes Ren'Py's own `default` skip it |
@@ -39,7 +40,7 @@ One English text has one dictionary translation. When a male and a female charac
 
 ## Fonts (non-Latin targets)
 
-With a `font` section in the profile, the filter also: overrides the `font` (and scaled `size`) of the standard text styles when the language is active, and fills `config.font_replacement_map` so any style it missed still falls back to the target font. **The font files themselves must be copied into `game/`** (top level) alongside the patch. Adjust `size_scale` after seeing real dialog in-game.
+With a `font` section in the profile, the filter also: overrides the `font` (and scaled `size`) of the standard text styles when the language is active, and fills `config.font_replacement_map` so any style it missed still falls back to the target font. Both are undone when the player switches to another language. Never set styles for a language at init: Ren'Py backs the styles up right after it and restores that backup on every language change, so an init-time edit becomes "the original". Set them after `renpy.change_language()` has run, then call `renpy.style.rebuild()`, or nothing shows. Do not rely on `config.change_language_callbacks`: Ren'Py 8.5 still defines it and never calls it. **The font files themselves must be copied into `game/`** (top level) alongside the patch. Adjust `size_scale` after seeing real dialog in-game.
 
 ## Deploy & verify
 
@@ -70,9 +71,14 @@ Text built dynamically in Python (chat histories, feed posts) is reachable by ne
 
 ## First launch and main menu
 
-- `renpy.change_language()` cannot run at init. Call it once from a `config.periodic_callbacks` function and flag it in `persistent`, so the player can pick English afterwards.
+- `auto_set_language: true` is all you need: the generated patch switches once, before the main menu, and keeps a player's later choice across loads and restarts (checked on 7.4.7, 8.0.2, 8.3.4 and 8.5.2). Do not set `config.language` for this: it wins over the player's choice after every load. In a hook of your own, `renpy.change_language()` cannot run at init; call it once from a callback and flag it in `persistent`.
 - `config.overlay_screens` do **not** draw on the main menu. Show a credit screen from a periodic callback when `renpy.get_screen("main_menu")` exists, and **re-show it whenever a new `main_menu` instance appears** (a language change rebuilds the menu and drops the screen). Keep both in `game/`, not in the patch folder, so they work in any language state.
-- **Never translate name data.** `Character` hashing and relationship dicts are keyed on `.name`. Swap names at render time with an exact-match `replace_text`, and skip the swap on credit screens (a staff member named "Adam" must stay a name).
+- **Never translate name data.** Games hash and compare `Character.name` and key relationship tables on it. Since v1.7.1 the generated patch translates the name as each say line is built and leaves `.name` alone. So a name the game draws itself (`text a.name`) needs `render_lookup`, and a name inside a sentence (`"Call [a.name]"`) stays in the original language. Patching `renpy.character.show_display_say` does nothing: the store holds its own reference before any game code runs.
+- **Translate the menu's own strings.** The main menu, settings, history and help are `_("...")` strings in `screens.rpy`. Extract with `--screens`, or the story ships translated behind an English menu.
+
+## Scripts the engine cannot shape
+
+Thai, Lao, Khmer, Burmese, Arabic and Indic scripts need a text shaper. Older Ren'Py builds have none: marks that stack or join vanish or collide *with every font*, and unspaced text never wraps. **Before translating anything, put one line with stacked marks on screen in the game's own engine, in regular, bold and italic, and look at a screenshot.** If it fails, one project shipped this workaround: a derived font (its licence must allow it) with each consonant-plus-marks cluster baked into one private-use glyph, a `config.replace_text` hook that swaps clusters for those code points, and zero-width spaces at dictionary word boundaries, with a glyph for the zero-width space in the same font. Apply it to the generated copy only, never to `translations.json`.
 
 ## Not fixable by a text patch
 

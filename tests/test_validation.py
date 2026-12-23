@@ -253,3 +253,13 @@ class TestWriteTextAtomic:
 
         assert target.read_text(encoding="utf-8") == "ORIGINAL"
         assert [p.name for p in tmp_path.iterdir()] == ["out.txt"]
+
+
+def test_doubled_brackets_are_text_not_tokens():
+    import validation as v
+    assert v.VAR_RE.findall("Hi [[you] and [[[mc] and [mc]") == ["[mc]", "[mc]"]
+    assert v.TAG_RE.findall("{{b} {{{b}x{/b} {i}") == ["{b}", "{/b}", "{i}"]
+    assert v.translatable_residue("[[you]")
+    masked, toks = v.mask_tokens("a [[you] [mc] {i}b{/i}")
+    assert v.unmask_tokens(masked, toks) == "a [[you] [mc] {i}b{/i}"
+    assert "you" in masked and "mc" not in masked

@@ -196,7 +196,12 @@
     },
     "nameplates_file": {
       "type": "string",
-      "description": "JSON {speaker name: translated name}; translates say-box names"
+      "description": "JSON {speaker name: translated name}; translates say-box names at display time (Character.name is never changed)"
+    },
+    "render_lookup": {
+      "type": "boolean",
+      "default": false,
+      "description": "Also look up whole runs of drawn text (config.replace_text): dictionary, ALL-CAPS forms, then nameplates. For text joined, upper-cased or drawn by Python code. See references/patching.md"
     },
     "nameplate_patterns": {
       "type": "array",

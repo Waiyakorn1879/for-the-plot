@@ -18,6 +18,7 @@ The pipeline was proven on a full Thai translation of *Eternum* (released; about
 - **Pipeline scripts** (cross-platform Python 3.8+, stdlib-only, tested in CI):
   - `init_project.py` — scaffolds the project folder beside the game: wired-up profile, style-guide skeleton, QA rules, a `.gitignore` that keeps game text out of version control, and `TRANSLATION.md` — the project's own always-loaded instruction file, with `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` stubs pointing at it
   - `extract_strings.py` — pulls dialog, menu choices, on-screen text, and (with `--screens`) GUI/`_()` strings out of `.rpy` files, tagging each with the scene label it came from
+  - `coverage_scan.py` — lists the text extraction did *not* pick up (phone messages, achievements, data tables), so "100% translated" is checked rather than assumed
   - `translate_api.py` — optional bulk first-pass. Providers: **`deepseek`** (preset for DeepSeek's official API — just set `DEEPSEEK_API_KEY`), **`openai-compatible`** (OpenAI, OpenRouter, Ollama, Azure — one factory, no SDK), Gemini, Anthropic, or headless **Claude Code CLI (no API key)**. Resumable and token-validated; consults the Translation Memory before every call so known lines never hit the model twice. Empty replies — the classic reasoning-model failure, where thinking tokens eat the whole `max_tokens` budget — are diagnosed with the real cause, retried once at a raised budget, and never saved as a translation
   - `validation.py` — the shared gate that refuses to save or cache a "translation" that's just the English back again, or that contains none of the target script
   - `translation_memory.py` — a **Contextual Translation Memory** (TM): a durable source→translation cache that makes repeats and game-update re-runs free. As of v1.3 it stores **speaker-aware variants**, so when the same English line ("You.") needs a different rendering per character, the right one is retrieved deterministically from cache instead of re-translated — zero extra API cost (`stats` / `export` / `import` / `clean`)
@@ -76,7 +77,7 @@ You're always asked which translation method you want before starting — pick o
 
 ## Not just Ren'Py, not just Claude
 
-Ren'Py is the primary target and the only shipped engine adapter — but only `extract_strings.py`, `build_patch.py`, and four reference docs actually know what Ren'Py is. The profile system, progress store, Translation Memory, QA engine, and token-parity rules are engine-neutral. [`references/engine-seam.md`](skills/renpy-translation/references/engine-seam.md) specifies the two file contracts at that boundary, so supporting another engine means writing two programs and changing nothing else.
+Ren'Py is the primary target and the only shipped engine adapter — but only `extract_strings.py`, `coverage_scan.py`, `build_patch.py`, and four reference docs actually know what Ren'Py is. The profile system, progress store, Translation Memory, QA engine, and token-parity rules are engine-neutral. [`references/engine-seam.md`](skills/renpy-translation/references/engine-seam.md) specifies the two file contracts at that boundary, so supporting another engine means writing two programs and changing nothing else.
 
 ## Legal note
 

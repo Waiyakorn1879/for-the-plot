@@ -224,3 +224,116 @@ def test_malformed_with_trailer_cannot_blow_up(tmp_path):
     t = time.time()
     extract_strings.extract(f)
     assert time.time() - t < 2
+
+
+def extract_src(tmp_path, src, **kw):
+    f = tmp_path / "s.rpy"
+    f.write_text(src, encoding="utf-8")
+    return [(e["kind"], e["speaker"], e["text"]) for e in extract_strings.extract(f, **kw)]
+
+
+def test_menu_choices_with_arguments(tmp_path):
+    got = extract_src(tmp_path, 'label x:\n    menu:\n        "A" (x=1.0):\n            pass\n'
+                                '        "B" (1, f(2)) if y:\n            pass\n'
+                                '        "C"(m="+1"):\n            pass\n')
+    assert [t for _, _, t in got] == ["A", "B", "C"]
+
+
+def test_property_blocks_are_not_dialogue(tmp_path):
+    got = extract_src(tmp_path, 'style a is b:\n    font "x.ttf"\n    color "#fff"\n\n'
+                                'image logo:\n    "a/b.png"\n    pause 1.0\n'
+                                'transform t(x=1):\n    "c.png"\n'
+                                'label x:\n    idle "I am a character called idle."\n')
+    assert got == [("say", "idle", "I am a character called idle.")]
+
+
+def test_unindented_label_body_and_voiceless_say(tmp_path):
+    """A label's body may sit at the label's own indent."""
+    got = extract_src(tmp_path, '"stray"\nlabel x:\n"Narrated."\ncentered "Title."\nextend " More."\n')
+    assert got == [("narrator", "narrator", t) for t in ("Narrated.", "Title.", " More.")]
+
+
+def test_calls_extracts_literal_arguments(tmp_path):
+    src = ('label x:\n'
+           '    $ phone.new_message("Hi (you)", img="a/b.png", key="msg_one")  # new_message("no")\n'
+           '    $ add_reply(\n        \'Don\\\'t "go"\',\n        next=new_message("In" "ner"))\n'
+           '    $ new_message(f"Dynamic {v}")\n    $ other("Not this")\n    $ renew_message("Nor this")\n'
+           'init python:\n    def new_message(t="Default"):\n        pass\n')
+    got = extract_src(tmp_path, src, calls=["new_message", "add_reply"])
+    assert got == [("ui", "_ui", t) for t in ("Hi (you)", 'Don\\\'t "go"', "Inner")]
+
+
+def test_calls_keep_texting_style_and_report_what_they_drop(tmp_path):
+    chat = ["Um...no", "w/e", "24/7", "Yes/No", "$1.50", "lol"]
+    src = "".join(f'$ msg("{t}", "a/b.png", "msg_id")\n' for t in chat)
+    rejected = []
+    got = extract_src(tmp_path, src, calls=["msg"], rejected=rejected)
+    assert [t for _, _, t in got] == chat
+    assert {t for _, _, t in rejected} == {"a/b.png", "msg_id"}
+
+
+def test_skipped_lines_nested_files_and_both_kinds_reported(tmp_path):
+    src = tmp_path / "src"
+    (src / "sub").mkdir(parents=True)
+    (src / "sub" / "more.rpy").write_text('label y:\n    "Hidden."\n', encoding="utf-8")
+    (src / "s.rpy").write_text(
+        'label x:\n    a "Yes"\n' + '    a "Bad" junk here\n' * 12
+        + 'screen q():\n    textbutton "Yes"\n', encoding="utf-8")
+    out = tmp_path / "o.json"
+    proc = subprocess.run([sys.executable, str(SCRIPTS_DIR / "extract_strings.py"), "--screens",
+                           "--src", str(src), "--out", str(out)],
+                          check=True, capture_output=True, text=True, encoding="utf-8")
+    assert "1 .rpy file(s) in subfolders were NOT read" in proc.stdout
+    assert len((tmp_path / "o_skipped.txt").read_text(encoding="utf-8").splitlines()) == 12
+    (e,) = json.loads(out.read_text(encoding="utf-8"))
+    assert e["kind"] == "say" and e["also_ui"] is True
+
+
+def test_hand_written_say_forms(tmp_path):
+    src = """label x(a=(1, 2)):   # comment
+    e 'It\\'s "ok" #1'
+    'Narrated'
+    "Bob" "Named"
+    ch.e "Dotted"
+    e -sad "Minus"
+    e "Args" (f(1, ")"), size=2)
+    e "Comment" # e "no"
+    e "Two
+       lines"
+    e \"\"\"First "para"
+    wraps.
+
+    Second.\"\"\"
+    e "After"
+    menu:
+        "Slice" if d["a:b"]:
+            pass
+        'Choice' : # c
+            pass
+    show text 'Shown'
+"""
+    f = tmp_path / "s.rpy"
+    f.write_text(src, encoding="utf-8")
+    suspects = []
+    entries = extract_strings.extract(f, suspects=suspects)
+    assert [(e["line"], e["speaker"], e["text"]) for e in entries] == [
+        (2, "e", 'It\'s \\"ok\\" #1'), (3, "narrator", "Narrated"), (4, "Bob", "Named"),
+        (5, "ch.e", "Dotted"), (6, "e", "Minus"), (7, "e", "Args"), (8, "e", "Comment"),
+        (9, "e", "Two lines"), (11, "e", 'First \\"para\\" wraps.'), (14, "e", "Second."),
+        (15, "e", "After"), (17, "_menu", "Slice"), (19, "_menu", "Choice"), (21, "_text", "Shown")]
+    assert {e["label"] for e in entries} == {"x"} and not suspects
+
+
+def test_every_literal_a_screen_line_draws(tmp_path):
+    got = extract_src(tmp_path, 'screen s():  # c\n'
+                                '    textbutton "Go" action Show("other") tooltip "Tip"\n'
+                                "    text 'Single'\n"
+                                '    text ("On" if mode == "on_mode" else "Off") style "big"\n',
+                      screens=True)
+    assert [t for _, _, t in got] == ["Go", "Tip", "Single", "On", "Off"]
+
+
+def test_folded_lines_keep_call_arguments_once(tmp_path):
+    got = extract_src(tmp_path, 'label x:\n    $ msg("""One\n\n    two""", "Three")\n    e "Say"\n',
+                      calls=["msg"])
+    assert [t for _, _, t in got if t in ("Three", "Say")] == ["Three", "Say"]
