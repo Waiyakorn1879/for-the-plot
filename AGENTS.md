@@ -21,6 +21,7 @@ All in `skills/renpy-translation/scripts/`, cross-platform, UTF-8, stdlib-only:
 | `extract_strings.py` | game sources → `strings.json` |
 | `coverage_scan.py` | string literals in the sources that extraction did not pick up, grouped by use; review list, always exit 0 |
 | `translate_api.py` | bulk translation → progress JSON (providers: `deepseek` / `openai-compatible` / `gemini` / `anthropic` / `claude-cli`) |
+| `progress.py` | in-session batches → progress JSON through the shared gate (`merge`), undo (`restore`), what was refused and why (`failures`) |
 | `speaker_overrides.py` | texts said by both genders → per-speaker translations (`todo` / `merge` / `status`) |
 | `edit_lines.py` | fix specific lines by `file:line` (regex jobs; dry-run, backup, shared-key + token gate) |
 | `find_twins.py` | dictionary keys differing only by `\"` / curly apostrophe yet translated differently; exit 1 if any |
@@ -32,7 +33,7 @@ All in `skills/renpy-translation/scripts/`, cross-platform, UTF-8, stdlib-only:
 | `replay_vars.py` | variables a gallery replay would crash on → `store_defaults` skeleton |
 | `qa_check.py` | technical + register QA; exit 1 while hard issues remain |
 | `build_patch.py` | progress JSON → drop-in patch files |
-| `translation_memory.py` | translation cache: `stats` / `export` / `import` / `clean` |
+| `translation_memory.py` | translation cache: `stats` / `export` / `import` / `clean` / `forget` |
 | `relationships.py` | who each line is spoken to: resolution + coverage report |
 | `style_rules.py` | profile `style_rules` → translation-prompt block + QA rules from one definition (library, not a CLI) |
 | `characters.py` | character records → persona cards + QA register rules (library, not a CLI) |

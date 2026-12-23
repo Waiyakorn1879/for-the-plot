@@ -16,14 +16,15 @@ Usage:
   python build_patch.py --profile profile.json --translations my.json --out dist/ --split-size 5000
 """
 import argparse
+import ast
 import hashlib
 import json
 import re
 import sys
+import textwrap
 from pathlib import Path
 
-from validation import (ESC_RE, PCT_RE, TAG_RE, VAR_RE, configure_console, multiset_diff,
-                        validate_translation, validation_policy, write_text_atomic)
+from validation import configure_console, gate, validation_policy, write_text_atomic
 
 configure_console()
 
@@ -461,14 +462,18 @@ init 2002 python:
     # between tags at a time, so only whole runs can match.
     if profile.get("render_lookup"):
         who = f"_{ident}_translate_who(text)" if nameplates else "text"
+        keep = "[" + ", ".join(py2_unicode_repr(k) for k in sorted(
+            (profile.get("validation") or {}).get("allow_identical", []))) + "]"
         parts.append(f'''
 # Render-time lookup (profile: render_lookup)
 init 2003 python:
     _{ident}_upper = {{}}
+    # Drawn as they are (profile: validation.allow_identical)
+    _{ident}_keep = {keep}
     _{ident}_prev_replace_text = config.replace_text
 
     def _{ident}_render_lookup(text):
-        if renpy.game.preferences.language != "{lang}":
+        if renpy.game.preferences.language != "{lang}" or text in _{ident}_keep:
             return text
         if text in _{ident}_translations:
             return _{ident}_translations[text]
@@ -547,20 +552,21 @@ def gate_overrides(speaker_translations, policy):
     """
     kept, dropped = {}, []
     for (spk, eng), tr in speaker_translations.items():
-        ok, reason = validate_translation(eng, tr, policy)
-        if ok:
-            for label, rx in (("TAG", TAG_RE), ("VAR", VAR_RE), ("ESC", ESC_RE), ("PCT", PCT_RE)):
-                if any(multiset_diff(rx.findall(eng), rx.findall(tr))):
-                    ok, reason = False, label
-                    break
-        if ok:
-            kept[(spk, eng)] = tr
-        else:
+        reason = gate(eng, tr, policy)
+        if reason:
             dropped.append((spk, eng, reason))
+        else:
+            kept[(spk, eng)] = tr
     return kept, dropped
 
 
+_NEEDLESS_ESCAPE_RE = re.compile(r"\\(['\-. !?,])")
 _STRAIGHT_APOS_RE = re.compile(r"(?<!\\)'")
+
+
+def _plain(text):
+    """Without the backslashes Ren'Py itself drops when it reads a script (`It\\'s`)."""
+    return _NEEDLESS_ESCAPE_RE.sub(r"\1", text)
 
 
 def _runtime_form(key):
@@ -574,7 +580,8 @@ def alternate_spellings(keys):
     The runtime filter matches a line exactly, so a key typed with a straight
     apostrophe misses a script line that uses a curly one (and the reverse) and
     the player sees English. Ren'Py also folds runs of spaces in dialogue into one,
-    so a key with a double space needs its folded form. For each key, the same text with its apostrophes
+    and drops the backslash of an escape that needs none (`It\\'s`), so such a key
+    needs the form the engine produces. For each key, the same text with its apostrophes
     the other way round is emitted as well, unless that spelling is already a
     key of its own: an entry someone wrote always wins, and two real keys that
     disagree are still `find_twins.py`'s job. Escaped-quote spellings need
@@ -584,13 +591,78 @@ def alternate_spellings(keys):
     taken = {_runtime_form(k) for k in keys}
     out = {}
     for key in keys:
-        folded = re.sub(r" {2,}", " ", key)
+        folded = _plain(re.sub(r" {2,}", " ", key))
         for alt in (folded, folded.replace("’", "'"), _STRAIGHT_APOS_RE.sub("’", folded),
                     key.replace("’", "'"), _STRAIGHT_APOS_RE.sub("’", key)):
             if _runtime_form(alt) not in taken:
                 taken.add(_runtime_form(alt))
                 out[alt] = key
     return out
+
+
+def _intended(s):
+    """What a store entry means to the player: its escapes decoded. Independent of
+    the literal writers above, which is the point: verify() compares the two."""
+    return re.sub(r'\\([nt"\\])', lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)),
+                  s.replace("\r\n", "\n").replace("\r", "\n"))
+
+
+def verify(files, ident, translations, overrides, strings):
+    """Read the generated files back and compare them with the stores.
+    -> (errors, warnings). Nothing may be written while there are errors.
+
+    files: {name: content}. An entry with a literal double backslash is only a
+    warning: py2_unicode_repr documents that it cannot carry one.
+    """
+    errors, warnings = [], []
+    got, got_spk, got_ui, meant = {}, {}, {}, set()
+    env = {f"_{ident}_translations": got, f"_{ident}_speaker_translations": got_spk}
+    for name, content in files.items():
+        blocks = re.findall(r"^init [\d-]+ python(?: early)?:\n((?:[ \t]+.*\n|\n)*)", content, re.M)
+        for block in blocks:
+            try:
+                code = compile(textwrap.dedent(block), name, "exec")
+                if name.endswith("_dict.rpy"):
+                    exec(code, env)
+            except Exception as e:
+                errors.append(f"{name}: generated Python does not load: {e}")
+        if name.endswith("_strings.rpy"):
+            old = None
+            for line in content.split("\n"):
+                side, _, literal = line.strip().partition(" ")
+                if side not in ("old", "new"):
+                    continue
+                try:
+                    value = ast.literal_eval(literal)       # the engine evals it too
+                except (ValueError, SyntaxError) as e:
+                    errors.append(f"{name}: {line.strip()[:80]}: {e}")
+                    continue
+                if side == "old":
+                    if value in got_ui:
+                        errors.append(f"{name}: two `old` entries for {value[:60]!r}")
+                    old = value
+                else:
+                    got_ui[old] = value
+    for want, have, what in (
+            (translations, got, "dictionary"),
+            ({(s, t): v for (s, t), v in overrides.items()}, got_spk, "speaker override"),
+            (strings, got_ui, "screen string")):
+        for key, tr in want.items():
+            text = key[1] if isinstance(key, tuple) else key
+            spelled = _intended(text)
+            meant.add(spelled)
+            found = have.get((key[0], spelled) if isinstance(key, tuple) else spelled)
+            if found == _intended(tr):
+                continue
+            row = f"{what}: {text[:60]!r} reads back as {str(found)[:60]!r}"
+            if "\\\\" in text + tr:
+                warnings.append(row)
+            # Two spellings of one key (`\\"` and `"`): one of them has to win.
+            elif found is None or found not in {
+                    _intended(v) for k, v in want.items()
+                    if _intended(k[1] if isinstance(k, tuple) else k) == spelled}:
+                errors.append(row)
+    return errors, warnings
 
 
 def build_dict_rpy(translations, ident, lang_name, chunk=None, speaker_translations=None):
@@ -632,13 +704,13 @@ def build_dict_rpy(translations, ident, lang_name, chunk=None, speaker_translati
             lines.append(f"\n    # alternate spellings (apostrophe, folded spaces) of keys above\n"
                          f"    _{ident}_translations.update({{\n")
             for alt, eng in alternates.items():
-                lines.append(f"        {py2_unicode_repr(alt)}: {py2_unicode_repr(translations[eng])},\n")
+                lines.append(f"        {py2_unicode_repr(alt)}: {py2_unicode_repr(_plain(translations[eng]))},\n")
             lines.append("    })\n")
         if fi == 0 and speaker_alternates:
             lines.append(f"\n    _{ident}_speaker_translations.update({{\n")
             for (spk, alt), real in speaker_alternates.items():
                 lines.append(f"        ({py2_unicode_repr(spk)}, {py2_unicode_repr(alt)}): "
-                             f"{py2_unicode_repr(speaker_translations[real])},\n")
+                             f"{py2_unicode_repr(_plain(speaker_translations[real]))},\n")
             lines.append("    })\n")
 
         yield fi, "".join(lines)
@@ -724,15 +796,13 @@ def main():
         input_prompts = json.loads(input_prompts_path.read_text(encoding="utf-8"))
         print(f"Loaded {len(input_prompts)} input prompt translations from {input_prompts_path.name}")
 
-    # Atomic: an interrupted build must not leave a truncated .rpy, which
-    # would be a syntax error inside the player's game folder.
+    files = {}      # name -> content; written together, after verify()
     filter_path = out_dir / f"00_{ident}_filter.rpy"
     warning = hand_edit_warning(filter_path)
     if warning:
         print(warning)
-    write_text_atomic(filter_path, stamp_generated(
-        build_filter_rpy(profile, nameplates=nameplates, input_prompts=input_prompts)))
-    print(f"Wrote {filter_path}")
+    files[filter_path.name] = stamp_generated(
+        build_filter_rpy(profile, nameplates=nameplates, input_prompts=input_prompts))
 
     # Load character-specific translation overrides if speaker_translations.json exists
     speaker_path = base / profile.get("speaker_translations_file", "speaker_translations.json")
@@ -753,15 +823,24 @@ def main():
                 print(f"  [{reason}] {spk}::{eng[:60]}")
 
     for fi, content in build_dict_rpy(dict_translations, ident, lang_name, args.split_size, speaker_translations):
-        dict_path = out_dir / f"{fi + 1:02d}_{ident}_dict.rpy"
-        write_text_atomic(dict_path, content)
-        print(f"Wrote {dict_path}")
+        files[f"{fi + 1:02d}_{ident}_dict.rpy"] = content
 
     if strings_translations:
-        strings_out = out_dir / f"02_{ident}_strings.rpy"
-        write_text_atomic(strings_out,
-                          build_strings_rpy(strings_translations, lang, lang_name))
-        print(f"Wrote {strings_out} ({len(strings_translations)} screen/UI strings)")
+        files[f"02_{ident}_strings.rpy"] = build_strings_rpy(strings_translations, lang, lang_name)
+
+    errors, warnings = verify(files, ident, dict_translations, speaker_translations,
+                              strings_translations)
+    for w in warnings[:10]:
+        print(f"WARNING: {w} (a double backslash cannot be carried)")
+    if errors:
+        print("\n".join(f"  {e}" for e in errors[:20]))
+        sys.exit(f"{len(errors)} entr(ies) do not survive being written to the patch. "
+                 "Nothing was written; the previous build is untouched.")
+    # Atomic: an interrupted build must not leave a truncated .rpy, which
+    # would be a syntax error inside the player's game folder.
+    for name, content in files.items():
+        write_text_atomic(out_dir / name, content)
+        print(f"Wrote {out_dir / name}")
 
     dest = "game/tl/" if args.layout == "tl" else "game/"
     print(f"\nDeploy: copy {out_dir} into the game's {dest} folder "

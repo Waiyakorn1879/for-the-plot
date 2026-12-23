@@ -43,7 +43,7 @@ from translation_memory import (
 from validation import (
     ESC_RE, PCT_RE, REASONS, TAG_RE, VAR_RE,
     configure_console, policy_banner, validate_translation, validation_policy,
-    backup_file, write_text_atomic,
+    FAILURES_FILE, backup_file, load_failures, update_failures, write_text_atomic,
 )
 
 configure_console()
@@ -884,7 +884,10 @@ def main():
             # writes translations.json (the file build_patch.py consumes).
             save_progress()
 
-    todo = [e for e in strings if e["text"] not in progress]
+    # allow_identical lists the strings that stay as they are: nothing to translate.
+    todo = [e for e in strings
+            if e["text"] not in progress and e["text"] not in policy["allow_identical"]]
+    failures = progress_file.parent / FAILURES_FILE if args.progress else base / FAILURES_FILE
     print(f"Total: {len(strings)} | Done: {len(progress)} | Todo: {len(todo)}")
 
     if not todo:
@@ -911,6 +914,8 @@ def main():
                                          batch, resolver=resolver, terms=policy["terms"], style=style)
             except Exception as e2:
                 print(f"  Still failing: {e2}. Skipping batch.")
+                update_failures(failures, {x["text"]: ("API", None) for x in batch},
+                                progress, detail=str(e2))
                 continue
 
         # Skip non-dict entries: a JSON-mode wrapper can hand back a list of
@@ -954,7 +959,7 @@ def main():
         # Commit accepted translations. Anything still failing reaches NEITHER
         # the progress store nor the TM: caching an echo would approve it
         # permanently and serve it back free on every future run (ADR-017).
-        accepted = 0
+        accepted, failed = 0, {}
         for item in batch:
             tr = id_to_tr.get(item["id"])
             if tr is None:
@@ -965,6 +970,7 @@ def main():
                 ok, code = validate_translation(item["text"], tr, policy)
             if not ok:
                 rejected[code] = rejected.get(code, 0) + 1
+                failed[item["text"]] = (code, tr)
                 if len(rejected_samples) < 5:
                     rejected_samples.append((code, item["text"]))
                 continue
@@ -984,6 +990,7 @@ def main():
 
         # Save incrementally (progress + TM, atomically, per batch)
         save_progress()
+        update_failures(failures, failed, progress)
         if tm is not None:
             tm.save()
         time.sleep(0.5)  # polite
@@ -991,6 +998,8 @@ def main():
     if tm is not None:
         tm.save()
     print(f"\nDone. Total translated: {len(progress)}")
+    if load_failures(failures):
+        print("Some strings failed: progress.py failures lists them and why.")
     _print_summary(context_hits, default_hits, llm_translations,
                    rejected=rejected, tm_rejected=tm_rejected,
                    samples=rejected_samples)

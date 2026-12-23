@@ -31,7 +31,7 @@ Catches: standard dialog, narration, menu choices, `show text`; with `--screens`
 
 - Literals passed to Python functions (`new_message("...")`, `Achievement("id", "...")`) — name the functions with `--calls`; `coverage_scan.py` lists the candidates
 - Strings built dynamically in Python (`renpy.say`, concatenation, `%`/`.format`, lists of chat messages) — these need the wrapper pattern in `custom-subsystems.md`
-- `.rpy` files in subfolders of `source_dir`: the extractor reads the top level only and prints a `WARNING` with the count
+- `.rpy` files in subfolders of `source_dir`: read when the profile has `"source_recursive": true` (new projects do) or with `--recursive`, and recorded as `folder/name.rpy`; otherwise a `WARNING` gives the count. Leave it off if the folder also holds flattened copies, or every line is read twice
 - Character name definitions (`define x = Character("Name")`)
 
 After extraction, grep the sources for `renpy.say`, list-of-strings assignments, and the screens of any phone/computer/feed UI to estimate what a custom-subsystem pass would need. Decide with the user whether those are in scope **before** translating (see `custom-subsystems.md`).

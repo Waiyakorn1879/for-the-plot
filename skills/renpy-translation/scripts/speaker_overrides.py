@@ -26,8 +26,8 @@ from collections import Counter
 from pathlib import Path
 
 from characters import avoid_pattern, gender_grammar, speech_gender
-from validation import (ESC_RE, TAG_RE, VAR_RE, configure_console, multiset_diff,
-                        validate_translation, validation_policy, write_text_atomic)
+from validation import (backup_file, configure_console, gate, validation_policy,
+                        write_text_atomic)
 
 configure_console()
 
@@ -98,15 +98,11 @@ def cmd_todo(args):
               "only check tokens and validity, not the speaker's gender form")
 
 
-def check(source, tr, gender, profile, grammar, base=None):
+def check(source, tr, gender, policy, grammar):
     """-> None if `tr` is acceptable for a speaker of `gender`, else a reason."""
-    ok, code = validate_translation(source, tr, validation_policy(profile, base))
-    if not ok:
-        return code
-    for label, rx in (("TAG", TAG_RE), ("VAR", VAR_RE), ("ESC", ESC_RE)):
-        missing, extra = multiset_diff(rx.findall(source), rx.findall(tr))
-        if missing or extra:
-            return f"{label}:{','.join(missing + extra)}"
+    reason = gate(source, tr, policy)
+    if reason:
+        return reason
     if grammar:
         import re
         if re.search(avoid_pattern(grammar, gender), tr):
@@ -121,19 +117,22 @@ def cmd_merge(args):
     if isinstance(filled, list):                       # the todo file, filled in
         filled = {i["key"]: i["tr"] for i in filled if i.get("tr", "").strip()}
     wanted = {f"{c}{SEP}{t}": (t, g) for t, by in need.items() for c, g in by.items()}
-    saved, rejected = 0, Counter()
+    policy = validation_policy(profile, out_path.parent)
+    before, saved, rejected = dict(have), 0, Counter()
     for key, tr in filled.items():
         if key not in wanted:
             rejected["not a needed (speaker, text)"] += 1
             continue
         text, gender = wanted[key]
-        reason = check(text, tr, gender, profile, grammar, out_path.parent)
+        reason = check(text, tr, gender, policy, grammar)
         if reason:
             rejected[reason] += 1
             print(f"  rejected {key[:60]!r}: {reason}")
             continue
         have[key] = tr
         saved += 1
+    if have != before and out_path.is_file():
+        print(f"Backup: {backup_file(out_path).name}")
     write_text_atomic(out_path, json.dumps(have, ensure_ascii=False, indent=2, sort_keys=True))
     print(f"saved {saved}, rejected {sum(rejected.values())} -> {out_path.name}")
     sys.exit(1 if rejected else 0)

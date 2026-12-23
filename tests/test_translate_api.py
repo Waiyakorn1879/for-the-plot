@@ -408,6 +408,24 @@ class TestValidateBeforePersist:
         assert "Retry failed: HTTP 503" in out
         # the line that lost its [n] is counted, not silently dropped
         assert "Rejected (not saved, not cached): 1" in out and "TOKEN" in out
+        failed = _json.loads((tmp_path / "failures.json").read_text(encoding="utf-8"))
+        assert failed["Bye [n]."]["reason"] == "TOKEN" and "Hello there." not in failed
+
+        # A dead API is a different state from a refused answer...
+        def dead(profile):
+            def call_model(system, user):
+                raise RuntimeError("HTTP 503")
+            return call_model
+        monkeypatch.setitem(translate_api.PROVIDERS, "stub", dead)
+        translate_api.main()
+        entry = _json.loads((tmp_path / "failures.json").read_text(encoding="utf-8"))["Bye [n]."]
+        assert (entry["reason"], entry["times"], entry["detail"]) == ("API", 2, "HTTP 503")
+
+        # ...and a string that stays as it is never goes to the model.
+        self_kept = dict(self.PROFILE, validation={"allow_identical": ["Bye [n]."]})
+        (tmp_path / "profile.json").write_text(_json.dumps(self_kept), encoding="utf-8")
+        translate_api.main()
+        assert "Todo: 0" in capsys.readouterr().out
 
     def test_line_left_out_of_the_reply_is_counted(self, tmp_path, monkeypatch, capsys):
         progress, _, _ = self._run(tmp_path, monkeypatch, [])

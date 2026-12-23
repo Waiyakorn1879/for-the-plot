@@ -26,8 +26,7 @@ import re
 import sys
 from pathlib import Path
 
-from validation import (ESC_RE, TAG_RE, VAR_RE, backup_file, configure_console,
-                        multiset_diff, norm_key, validate_translation,
+from validation import (backup_file, configure_console, gate, norm_key,
                         validation_policy, write_text_atomic)
 
 
@@ -40,17 +39,6 @@ def _paths(profile, base):
     return (base / profile.get("speaker_translations_file", "speaker_translations.json"),
             base / profile.get("progress_file", "translations.json"),
             base / profile.get("strings_file", "strings.json"))
-
-
-def gate(source, new, profile, base):
-    """-> None if `new` is acceptable, else a reason (same gate as merge)."""
-    ok, code = validate_translation(source, new, validation_policy(profile, base))
-    if not ok:
-        return code
-    for label, rx in (("TAG", TAG_RE), ("VAR", VAR_RE), ("ESC", ESC_RE)):
-        missing, extra = multiset_diff(rx.findall(source), rx.findall(new))
-        if missing or extra:
-            return f"{label}:{','.join(missing + extra)}"
 
 
 def check_jobs(jobs):
@@ -83,6 +71,7 @@ def plan(jobs, rows, tr, sp, profile, base):
     wanted = {(j["file"], j["line"]) for j in jobs}
     find = {"sp": _finder(sp), "tr": _finder(tr)}
     changes, problems = {}, []
+    policy = validation_policy(profile, base)
     for j in jobs:
         where = f"{j['file']}:{j['line']}"
         r = by_pos.get((j["file"], j["line"]))
@@ -105,7 +94,7 @@ def plan(jobs, rows, tr, sp, profile, base):
         if new == current:
             problems.append(f"nochange {where} {current[:40]!r}")
             continue
-        why = gate(text, new, profile, base)
+        why = gate(text, new, policy)
         if why:
             problems.append(f"REJECTED {where} {why}: {new[:60]!r}")
             continue

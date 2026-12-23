@@ -22,6 +22,11 @@
       "description": "Directory of decompiled .rpy source files",
       "default": "decompiled"
     },
+    "source_recursive": {
+      "type": "boolean",
+      "description": "Also read .rpy files in subfolders of source_dir (except tl/). Their entries' `file` is the relative path, e.g. \"chapters/one.rpy\". init_project.py sets it for new projects; leave it off if source_dir holds flattened copies beside the original tree",
+      "default": false
+    },
     "strings_file": {
       "type": "string",
       "description": "Extracted strings JSON (output of extract_strings.py)",
@@ -350,7 +355,7 @@
         "allow_identical": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Exact source strings permitted to pass through unchanged (e.g. a line that is genuinely the same in both languages). Hand-maintained; nothing populates it automatically. Use it for the residue the keep_untranslated exemption doesn't cover."
+          "description": "Exact source strings permitted to pass through unchanged (e.g. a line that is genuinely the same in both languages). Such a string is never reported MISSING, never sent to the bulk translator, and never changed by render_lookup, which makes this the keep-in-original list for handles and staff credits. It applies to the text wherever it is drawn, not to one screen. Hand-maintained; nothing populates it automatically. Use it for the residue the keep_untranslated exemption doesn't cover."
         },
         "min_script_chars": {
           "type": "integer",

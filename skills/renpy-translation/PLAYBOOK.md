@@ -88,7 +88,9 @@ The core loop, in full, is `references/translating.md` Path A. The short form:
    contiguous by file+line so scene context is visible.
 3. For each: who speaks, to whom (relationships.py answers this where it can;
    where it doesn't, read the surrounding lines), what kind of line.
-4. Read-modify-write the progress JSON. Never truncate it.
+4. Save the batch as JSON, then:
+   python progress.py merge --profile profile.json --file batch.json
+   Fix what it rejects and merge again. Never write translations.json directly.
 5. python qa_check.py --profile profile.json --technical-only  -> zero cat-1.
 6. Repeat. Report progress briefly; don't stop for approval each batch.
 ```
@@ -108,13 +110,17 @@ What guarantees the pipeline actually makes, stated honestly — believing in a 
 5. **Atomic writes.** The progress store, the TM, extracted strings, generated patch files, and QA reports are all written via temp-file + replace. An interrupted run cannot leave a truncated file.
 6. **The game install is never modified.** The patch is the only artifact that crosses over, and deleting one folder uninstalls it.
 
-7. **A store is copied aside before a tool rewrites it.** `translate_api.py` (first write of a run that changes anything; `--no-backup` to skip), `edit_lines.py --write` and `punctuation.py --write` each leave a `<file>.bak-<timestamp>` beside the original and never overwrite an earlier one. Backups are game text: the scaffolded `.gitignore` excludes them, and they are yours to delete.
+7. **In-session work passes the same gate as bulk work.** `progress.py merge` refuses what the bulk translator would refuse, matches keys to the spelling in `strings.json`, and keeps an existing different translation unless told `--overwrite`, so an old batch file cannot undo a later correction.
+8. **Failures are remembered.** What either path refused, or never got an answer for, is in `failures.json` with the reason. `progress.py failures` lists it. Those strings are still retried; an entry disappears once its string is translated.
+9. **A patch is read back before it is written.** `build_patch.py` parses every file it generated and compares it with the stores. On a mismatch it writes nothing and the previous build stays.
+10. **A store is copied aside before a tool rewrites it.** `translate_api.py` (first write of a run that changes anything; `--no-backup` to skip), `edit_lines.py --write`, `punctuation.py --write`, `speaker_overrides.py merge` and `progress.py merge` (always when it replaces entries, else once a day) each leave a `<file>.bak-<timestamp>` beside the original and never overwrite an earlier one. Backups are game text: the scaffolded `.gitignore` excludes them, and they are yours to delete.
 
-**Not yet implemented — plan around these (roadmap v1.8):**
+To undo: `progress.py restore --profile profile.json` lists the backups, `--to NAME` puts one back (and backs up the current file first).
 
-- **No `restore` command, and no backup for in-session edits or `speaker_overrides.py merge`.** Restoring is a manual copy of a `.bak-*` file back over the store. Before a long in-session stretch, copy `translations.json` yourself.
-- **No round-trip verification before write.** The patch generator's escaping is not re-parsed and compared before the file lands.
-- **No failures store.** A batch that fails twice is reported to the console and then forgotten; nothing durable records *why* a string is still untranslated.
+**Not yet implemented — plan around these (roadmap v1.9):**
+
+- **No single-item fallback for a bad bulk batch.** Lines that fail twice wait for the next run.
+- **No second-pass queue.** Re-reviewing finished lines is tracked by hand.
 
 ## §6 The engine seam [PORTABLE]
 

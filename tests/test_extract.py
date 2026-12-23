@@ -337,3 +337,21 @@ def test_folded_lines_keep_call_arguments_once(tmp_path):
     got = extract_src(tmp_path, 'label x:\n    $ msg("""One\n\n    two""", "Three")\n    e "Say"\n',
                       calls=["msg"])
     assert [t for _, _, t in got if t in ("Three", "Say")] == ["Three", "Say"]
+
+
+def test_subfolders_are_read_only_when_asked(tmp_path):
+    src = tmp_path / "src"
+    for rel, line in (("a.rpy", "Top"), ("ch/a.rpy", "Nested"), ("tl/xx/a.rpy", "Other language")):
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_text(f'label x:\n    e "{line}"\n', encoding="utf-8")
+    profile = tmp_path / "profile.json"
+
+    def files(**extra):
+        profile.write_text(json.dumps({"source_dir": "src", "strings_file": "s.json", **extra}),
+                           encoding="utf-8")
+        r = subprocess.run([sys.executable, extract_strings.__file__, "--profile", str(profile)],
+                           capture_output=True, text=True, encoding="utf-8")
+        got = json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))
+        return [(e["file"], e["text"]) for e in got], "NOT read" in r.stdout
+    assert files() == ([("a.rpy", "Top")], True)
+    assert files(source_recursive=True) == ([("a.rpy", "Top"), ("ch/a.rpy", "Nested")], False)

@@ -2,6 +2,8 @@ import json
 import subprocess
 import sys
 
+import pytest
+
 from conftest import SCRIPTS_DIR
 
 import build_patch
@@ -370,9 +372,8 @@ def test_alternate_apostrophe_spellings():
                                    "Plain.", "We're in.", "We’re in."])
     assert alts == {"It's late.": "It’s late.", "Don’t go.": "Don't go.",
                     'She said \\"it’s\\".': 'She said \\"it\'s\\".'}
-    # an escaped apostrophe is left alone, and a spelling that only differs by
-    # quote escaping from a real key is that key at runtime: not emitted
-    assert bp.alternate_spellings(["Rock \\'n roll"]) == {}
+    # a spelling that only differs by quote escaping from a real key is that key
+    # at runtime: not emitted
     assert bp.alternate_spellings(['It’s \\"x\\"', 'It\'s "x"']) == {}
 
 
@@ -464,3 +465,56 @@ def test_font_follows_the_language_both_ways():
 
 def test_double_space_key_gets_its_folded_form():
     assert build_patch.alternate_spellings(["Wait.  What?"]) == {"Wait. What?": "Wait.  What?"}
+
+
+def _verify(translations, overrides=None, strings=None, tamper=lambda c: c):
+    files = {f"{i + 1:02d}_x_dict.rpy": tamper(c) for i, c in build_patch.build_dict_rpy(
+        translations, "x", "X", 2, overrides or {})}
+    if strings:
+        files["02_x_strings.rpy"] = tamper(build_patch.build_strings_rpy(strings, "x", "X"))
+    return build_patch.verify(files, "x", translations, overrides or {}, strings or {})
+
+
+def test_verify_accepts_what_the_writers_produce():
+    tr = {'He said \\"hi\\".': 'il a dit \\"salut\\"', "a\\nb": "c\\nd", "It's": "c'est", "e": "f\ng"}
+    assert _verify(tr, {("bob", "It's"): "oui 'x'"}, {'Say \\"x\\"': 'dis \\"x\\"'}) == ([], [])
+
+
+def test_verify_catches_a_lost_changed_or_broken_entry():
+    tr = {"one": "un", "two": "deux", "three": "trois"}
+    assert _verify(tr, tamper=lambda c: c.replace("deux", "dix"))[0]
+    assert _verify(tr, tamper=lambda c: c.replace("        u'one': u'un',\n", ""))[0]
+    assert _verify(tr, tamper=lambda c: c.replace("u'un'", "u'un"))[0]
+    assert _verify({}, strings={"a": "b"}, tamper=lambda c: c.replace('new "b"', 'new "c"'))[0]
+    # The documented double-backslash limit must not block a build.
+    errors, warnings = _verify({"C:\\\\new": "D:\\\\new"})
+    assert not errors and warnings
+
+
+def test_failed_verification_leaves_the_previous_build(tmp_path, monkeypatch):
+    (tmp_path / "profile.json").write_text('{"language_id": "x"}', encoding="utf-8")
+    (tmp_path / "translations.json").write_text('{"one": "un"}', encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["build_patch.py", "--profile", str(tmp_path / "profile.json")])
+    build_patch.main()
+    out = tmp_path / "output" / "x_patch"
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+    (tmp_path / "translations.json").write_text('{"one": "deux"}', encoding="utf-8")
+    monkeypatch.setattr(build_patch, "py2_unicode_repr", lambda s: "u'oops'")
+    with pytest.raises(SystemExit):
+        build_patch.main()
+    assert before == {p.name: p.read_bytes() for p in out.iterdir()}
+
+
+def test_needless_escape_gets_the_form_the_engine_produces():
+    """Ren'Py's lexer drops the backslash of `\\'`, so the stored key alone never matched."""
+    (_, rpy), = build_patch.build_dict_rpy({"It\\'s": "C\\'est"}, "x", "X")
+    got = {}
+    exec("\n".join(l[4:] for l in rpy.split("init 0 python:\n")[1].split("\n")), {"_x_translations": got})
+    assert got["It's"] == "C'est"
+
+
+def test_render_lookup_leaves_allow_identical_alone():
+    rpy = build_patch.build_filter_rpy({"language_id": "x", "render_lookup": True,
+                                        "validation": {"allow_identical": ["Maya"]}},
+                                       nameplates={"Maya": "M"})
+    assert "_x_keep = [u'Maya']" in rpy and "or text in _x_keep" in rpy

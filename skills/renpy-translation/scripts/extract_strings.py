@@ -264,11 +264,22 @@ VOICELESS = {"centered", "extend"}
 _SAY_PREFIX_RE = re.compile(r'^\s*(?:[\w@.-]+(?:\s+[\w@.-]+)*)?\s*$')
 
 
-def extract(rpy_path: Path, screens=False, suspects=None, calls=(), rejected=None):
-    """`calls` names Python functions whose literal arguments are player text.
+def source_files(src, recursive=False):
+    """-> ([.rpy to read], [.rpy in subfolders left unread]). `tl` folders hold
+    other languages' translations and are in neither."""
+    nested = sorted(p for p in src.rglob("*.rpy")
+                    if p.parent != src and "tl" not in p.relative_to(src).parts[:-1])
+    top = sorted(src.glob("*.rpy"))
+    return (top + nested, []) if recursive else (top, nested)
+
+
+def extract(rpy_path: Path, screens=False, suspects=None, calls=(), rejected=None, name=None):
+    """`name` is the path recorded as each entry's `file` (default: the bare name).
+    `calls` names Python functions whose literal arguments are player text.
     `suspects`, if a list, collects (file, line, text) for lines shaped like
     dialogue that no pattern accepted — the extractor's blind spots. `rejected`,
     likewise, collects `calls` arguments left out because they look like code."""
+    file_name = name or rpy_path.name
     out = []
     in_python_block = False
     python_indent = None
@@ -281,7 +292,7 @@ def extract(rpy_path: Path, screens=False, suspects=None, calls=(), rejected=Non
     if calls:
         called = call_strings(source, calls, code_args)
     if rejected is not None:
-        rejected.extend((rpy_path.name, ln, t) for ln, t in code_args)
+        rejected.extend((file_name, ln, t) for ln, t in code_args)
     for lineno, line in logical_lines(source):
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
@@ -293,14 +304,14 @@ def extract(rpy_path: Path, screens=False, suspects=None, calls=(), rejected=Non
                 txt = m.group(2)
                 if txt.strip() and has_translatable_content(txt):
                     out.append({"text": txt, "speaker": "_ui",
-                                "file": rpy_path.name, "line": lineno, "kind": "ui",
+                                "file": file_name, "line": lineno, "kind": "ui",
                                 "label": label})
 
         # A folded string covers several physical lines, a triple-quoted one can
         # be split into several: take each call argument exactly once.
         for txt in [t for ln in sorted(called) if ln <= lineno for t in called.pop(ln)]:
             out.append({"text": txt, "speaker": "_ui",
-                        "file": rpy_path.name, "line": lineno, "kind": "ui",
+                        "file": file_name, "line": lineno, "kind": "ui",
                         "label": label})
 
         line = tidy(line)
@@ -329,7 +340,7 @@ def extract(rpy_path: Path, screens=False, suspects=None, calls=(), rejected=Non
                     for txt in screen_texts(line):
                         if txt.strip() and has_translatable_content(txt):
                             out.append({"text": txt, "speaker": "_screen",
-                                        "file": rpy_path.name, "line": lineno,
+                                        "file": file_name, "line": lineno,
                                         "kind": "screen", "label": label})
                     continue
                 in_screen_block = False
@@ -366,7 +377,7 @@ def extract(rpy_path: Path, screens=False, suspects=None, calls=(), rejected=Non
             txt = m.group(2)
             if txt.strip():
                 out.append({"text": txt, "speaker": "_text",
-                            "file": rpy_path.name, "line": lineno, "kind": "text",
+                            "file": file_name, "line": lineno, "kind": "text",
                             "label": label})
             continue
 
@@ -382,7 +393,7 @@ def extract(rpy_path: Path, screens=False, suspects=None, calls=(), rejected=Non
                     voiceless = speaker in VOICELESS
                     out.append({"text": txt,
                                 "speaker": "narrator" if voiceless else speaker,
-                                "file": rpy_path.name, "line": lineno,
+                                "file": file_name, "line": lineno,
                                 "kind": "narrator" if voiceless else "say",
                                 "label": label})
                 continue
@@ -393,7 +404,7 @@ def extract(rpy_path: Path, screens=False, suspects=None, calls=(), rejected=Non
             txt = m.group(2)
             if txt.strip():
                 out.append({"text": txt, "speaker": "_menu",
-                            "file": rpy_path.name, "line": lineno, "kind": "menu",
+                            "file": file_name, "line": lineno, "kind": "menu",
                             "label": label})
             continue
 
@@ -404,14 +415,14 @@ def extract(rpy_path: Path, screens=False, suspects=None, calls=(), rejected=Non
             txt = m.group(2)
             if txt.strip():
                 out.append({"text": txt, "speaker": "narrator",
-                            "file": rpy_path.name, "line": lineno, "kind": "narrator",
+                            "file": file_name, "line": lineno, "kind": "narrator",
                             "label": label})
             continue
 
         if suspects is not None and '"' in stripped:
             first = stripped.split()[0]
             if first not in NON_SPEAKERS and _SAY_PREFIX_RE.match(line.split('"', 1)[0]):
-                suspects.append((rpy_path.name, lineno, stripped))
+                suspects.append((file_name, lineno, stripped))
     return stamp_label_cast(out)
 
 
@@ -456,15 +467,20 @@ def main():
     ap.add_argument("--screens", action="store_true",
                     help="also extract screen-language strings (text/textbutton/"
                          "label/tooltip) and _()-wrapped strings")
+    ap.add_argument("--recursive", action="store_true",
+                    help="also read subfolders (profile: source_recursive); their files are "
+                         "recorded as folder/name.rpy")
     ap.add_argument("--calls", default="",
                     help="comma-separated Python functions whose literal arguments the "
                          "player sees, e.g. new_message,add_reply (coverage_scan.py lists them)")
     args = ap.parse_args()
+    recursive = args.recursive
     calls = [c.strip() for c in args.calls.split(",") if c.strip()]
 
     src = out = None
     if args.profile:
         profile, base = load_profile(args.profile)
+        recursive = recursive or bool(profile.get("source_recursive"))
         if profile.get("source_dir"):
             src = base / profile["source_dir"]
         if profile.get("strings_file"):
@@ -480,19 +496,20 @@ def main():
 
     all_entries = []
     suspects, rejected = [], []
-    for rpy in sorted(src.glob("*.rpy")):
+    files, nested = source_files(src, recursive)
+    for rpy in files:
+        name = rpy.relative_to(src).as_posix()
         entries = extract(rpy, screens=args.screens, suspects=suspects, calls=calls,
-                          rejected=rejected)
-        print(f"{rpy.name}: {len(entries)} strings")
+                          rejected=rejected, name=name)
+        print(f"{name}: {len(entries)} strings")
         all_entries.extend(entries)
-    # `file` is a bare name, so two folders could collide; reading them stays the
-    # user's decision, but never a silent one.
-    nested = [p for p in src.rglob("*.rpy")
-              if p.parent != src and "tl" not in p.relative_to(src).parts[:-1]]
+    # Off by default for projects that keep a folder tree next to flattened copies:
+    # they would read every line twice. Never silent, though.
     if nested:
         print(f"\nWARNING: {len(nested)} .rpy file(s) in subfolders were NOT read "
-              f"(e.g. {nested[0].relative_to(src).as_posix()}). Move the ones with "
-              f"player text into {src.name}/ and extract again.")
+              f"(e.g. {nested[0].relative_to(src).as_posix()}). Set "
+              '"source_recursive": true in profile.json (or pass --recursive) and '
+              "extract again.")
 
     if args.no_dedupe:
         result = all_entries

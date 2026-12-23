@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from validation import write_text_atomic
+from validation import backup_file, write_text_atomic
 
 VERSION = 2
 
@@ -482,6 +482,32 @@ class TranslationMemory:
         return removed
 
 
+    def forget(self, sources):
+        """Remove every entry a lookup of these texts could be served from (the exact
+        spelling and any with the same normalized key). -> the number removed."""
+        keys = {normalize_key(s) for s in sources}
+        gone = [k for k in self.entries if normalize_key(k) in keys]
+        for k in gone:
+            del self.entries[k]
+        self._rebuild_index()
+        return len(gone)
+
+
+def forget_progress(profile, base, sources):
+    """Drop the same texts from the progress store. Without this, forgetting changes
+    nothing: the next run skips what is in progress, and seeds the memory from it."""
+    path = base / profile.get("progress_file", "translations.json")
+    progress = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    keys = {normalize_key(s) for s in sources}
+    gone = [k for k in progress if normalize_key(k) in keys]
+    if gone:
+        print(f"Backup: {backup_file(path).name}")
+        for k in gone:
+            del progress[k]
+        write_text_atomic(path, json.dumps(progress, ensure_ascii=False, indent=2))
+    return len(gone)
+
+
 def open_tm(profile, base):
     """Construct and load the profile's TM."""
     tm = TranslationMemory(
@@ -510,6 +536,10 @@ def main():
     p_imp = sub.add_parser("import", parents=[common], help="merge a CSV into the TM")
     p_imp.add_argument("--in", dest="infile", required=True, help="input CSV path")
     sub.add_parser("clean", parents=[common], help="remove empty/duplicate entries")
+    p_for = sub.add_parser("forget", parents=[common],
+                           help="drop texts from the TM and the progress file, to translate them again")
+    p_for.add_argument("--source", required=True, action="append",
+                       help="the source text, as in strings.json (repeatable)")
     args = ap.parse_args()
 
     profile, base = load_profile(args.profile)
@@ -536,6 +566,14 @@ def main():
         removed = tm.clean()
         tm.save()
         print(f"Removed {removed} entries. Total entries: {len(tm.entries)}")
+    elif args.action == "forget":
+        n = tm.forget(args.source)
+        if n:
+            tm.save()
+        done = forget_progress(profile, base, args.source)
+        print(f"Forgot {n} memory entr(ies) and {done} translation(s).")
+        if not n and not done:
+            sys.exit("nothing matched")
 
 
 if __name__ == "__main__":

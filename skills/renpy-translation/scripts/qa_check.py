@@ -351,6 +351,8 @@ def main():
                 override_at.setdefault((code, text), (file, line))
 
         # ── Category 1: Technical ──────────────────────────────────────────
+        if tr is None and text in policy["allow_identical"]:
+            continue        # stays as it is: nothing to translate
         if tr is None or tr.strip() == "":
             categories[1].append(("MISSING", speaker, file, line, text, tr or ""))
             continue

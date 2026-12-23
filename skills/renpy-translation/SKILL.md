@@ -71,7 +71,7 @@ When starting a new game, copy the example's structure, not its content.
 
 **Before starting the Translate phase, always ask the user which method to use. Never assume or silently default.** Present these three options (recommend in-session):
 
-1. **In-session — recommended (best quality *and* throughput).** Translate directly in this conversation, in batches of ~40–60 with speaker labels, following the game's `translation-guide.md`; results go into the progress JSON, then `qa_check.py --technical-only` after each session. No API key, and the style guide is loaded once per session rather than re-sent per batch — so it gets more strings done per unit of quota than the agent method. Protocol: `references/translating.md` (Path A).
+1. **In-session — recommended (best quality *and* throughput).** Translate directly in this conversation, in batches of ~40–60 with speaker labels, following the game's `translation-guide.md`; save each batch with `progress.py merge` (never write the progress JSON directly), then `qa_check.py --technical-only` after each session. No API key, and the style guide is loaded once per session rather than re-sent per batch — so it gets more strings done per unit of quota than the agent method. Protocol: `references/translating.md` (Path A).
 2. **API key — fast bulk first-pass.** `scripts/translate_api.py --profile profile.json` machine-translates everything (resumable, token-validated). Providers: `deepseek` (preset — just needs `DEEPSEEK_API_KEY`), `openai-compatible` (OpenAI, OpenRouter, Ollama, Azure — selected by `api.base_url`, no SDK needed), `gemini`, or `anthropic`. A bulk pass is a draft: always follow with an in-session review driven by the QA report. Details: `references/translating.md` (Path B).
 
    With a **reasoning model**, note that thinking tokens are drawn from the same `max_tokens` budget as the answer — a large prompt can come back empty. The `deepseek` preset disables thinking for this reason; empty replies are diagnosed with the real cause, retried once at a raised budget, and never saved.
@@ -86,12 +86,13 @@ In Claude Code they live in `${CLAUDE_PLUGIN_ROOT}/skills/renpy-translation/scri
 | Script | Purpose |
 |---|---|
 | `init_project.py` | scaffold a project folder (`--game`, `--language`, `--name`, `--dir`, `--force`) |
-| `extract_strings.py` | `.rpy` sources → `strings.json` (`--src`, `--out`, `--no-dedupe`, `--screens` for GUI/`_()` strings, `--calls f,g` for text passed to Python functions) |
+| `extract_strings.py` | `.rpy` sources → `strings.json` (`--src`, `--out`, `--no-dedupe`, `--screens` for GUI/`_()` strings, `--recursive` for subfolders, `--calls f,g` for text passed to Python functions) |
 | `coverage_scan.py` | what extraction missed: literals in the sources that are not in `strings.json` (`--profile`, `--report`, `--all`) |
 | `translate_api.py` | bulk translation → progress JSON (`--profile`; providers: deepseek / openai-compatible / gemini / anthropic / claude-cli) |
+| `progress.py` | safe writes to the progress store: `merge` a batch translated in-session (gated, backed up), `restore` a backup, list `failures` (all `--profile`) |
 | `qa_check.py` | technical + declarative register checks (`--profile`, `--technical-only`, `--report`, `--context N`) |
 | `build_patch.py` | progress JSON → patch files (`--profile`, `--translations`, `--strings`, `--out`, `--split-size`) |
-| `translation_memory.py` | Translation Memory cache + tooling (`stats` / `export` / `import` / `clean`, all `--profile`) |
+| `translation_memory.py` | Translation Memory cache + tooling (`stats` / `export` / `import` / `clean` / `forget`, all `--profile`) |
 | `relationships.py` | addressee resolution + the who-speaks-to-whom report (`--profile`, `--strings`, `--report`) |
 | `orthography.py` | target-language writing conventions (Chinese today; modules in `langs/`): prompt rule, QA checks, fixer (`--profile`, `--write`); see `references/locales/` |
 | `characters.py` | character records → persona cards + QA register rules (library, no CLI) |
@@ -111,7 +112,7 @@ A durable source→translation cache at **`.ftp/translation_memory.json`** (proj
   `… export --profile profile.json --out tm.csv` ·
   `… import --profile profile.json --in tm.csv` ·
   `… clean --profile profile.json`
-- **The re-translation trap.** Deleting keys from `translations.json` does *not* force re-translation — the TM resolves hits before batching and puts the old value straight back with no model call. Run with `tm.enabled: false` to force it. (`clean` only drops empty/duplicate entries.) Entries that echo their source or miss the target script *are* rejected on lookup automatically, so a TM poisoned by an older run self-heals.
+- **The re-translation trap.** Deleting keys from `translations.json` does *not* force re-translation — the TM resolves hits before batching and puts the old value straight back with no model call. Use `translation_memory.py forget --profile profile.json --source "..."`, which clears both. (`clean` only drops empty/duplicate entries.) Entries that echo their source or miss the target script *are* rejected on lookup automatically, so a TM poisoned by an older run self-heals.
 - Copyright: the TM contains game text — treat it like the progress JSON; never commit or publish it.
 
 ## Hard rules (always apply)

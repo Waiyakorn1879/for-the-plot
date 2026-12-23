@@ -62,7 +62,9 @@ python $SCRIPTS/relationships.py --profile profile.json
 
 # untranslated strings = entries in strings.json whose text is not a key
 # in translations.json. Work through them in batches of 40-60, contiguous
-# by file+line so scene context stays visible.
+# by file+line so scene context stays visible. Save a batch as JSON, then:
+python $SCRIPTS/progress.py merge --profile profile.json --file batch.json
+# undo: progress.py restore    what was refused: progress.py failures
 
 # after each session
 python $SCRIPTS/qa_check.py --profile profile.json --technical-only   # zero cat-1
@@ -91,6 +93,7 @@ register quality. A bulk API pass is a draft that always needs review.
 | `decompiled/` | decompiled game scripts (never commit) |
 | `strings.json` | extracted source strings (never commit) |
 | `translations.json` | **the progress store — the source of truth** (never commit) |
+| `failures.json` | strings that were refused, and why (never commit) |
 | `.ftp/translation_memory.json` | translation cache (never commit) |
 | `{output_dir}/{language_id}_patch/` | the generated patch |
 | `QC/` | review samples |
@@ -241,6 +244,8 @@ coverage*.txt
 translations.json
 speaker_translations.json
 speaker_translations_todo.json
+failures.json
+batch*.json
 *.bak-*
 .ftp/
 output/
@@ -269,6 +274,7 @@ def build_profile(name, language_id, language_name, output_dir, variant=None):
         "language_id": language_id,
         "language_name": language_name,
         "source_dir": "decompiled",
+        "source_recursive": True,
         "strings_file": "strings.json",
         "progress_file": "translations.json",
         "output_dir": output_dir,

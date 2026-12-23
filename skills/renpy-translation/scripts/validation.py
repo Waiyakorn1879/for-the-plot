@@ -15,10 +15,12 @@ This module holds stateless helpers only. Shared *stores* (the Translation
 Memory) keep their single access boundary; see ADR-010.
 """
 
+import json
 import os
 import re
 import sys
 import tempfile
+import time
 from collections import Counter
 
 import terminology
@@ -346,6 +348,10 @@ REASONS = {
     "ECHO": "returned the source text untranslated",
     "SCRIPT": "did not write in the target script",
     "TERM": "broke an ENFORCED terminology rule",
+    "TOKEN": "changed a variable, tag, escape or %%",
+    "MISSING": "left out of the model's answer",
+    "API": "the request failed, so the string was never judged",
+    "CONFLICT": "given two different translations in one batch file",
 }
 
 
@@ -358,6 +364,48 @@ def multiset_diff(source_tokens, translation_tokens):
     missing = sorted((src - tr).elements())
     extra = sorted((tr - src).elements())
     return missing, extra
+
+
+def gate(source, translation, policy):
+    """-> None if `translation` may be saved, else the reason. Validity AND token
+    parity: the one check every tool that stores or ships a translation must pass."""
+    ok, code = validate_translation(source, translation, policy)
+    if not ok:
+        return code
+    for label, rx in (("TAG", TAG_RE), ("VAR", VAR_RE), ("ESC", ESC_RE), ("PCT", PCT_RE)):
+        missing, extra = multiset_diff(rx.findall(source), rx.findall(translation))
+        if missing or extra:
+            return f"{label}:{','.join(missing + extra)}"
+    return None
+
+
+# ---- failures -----------------------------------------------------------
+
+FAILURES_FILE = "failures.json"     # beside the profile; holds game text
+
+
+def load_failures(path):
+    """-> {source: {reason, answer, detail, times, last}}. Only a log: an unreadable
+    one is started again rather than stopping a run."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def update_failures(path, found, done, detail=""):
+    """Record `found` {source: (reason, rejected answer or None)}; drop every string
+    in `done`. Strings listed here are still retried by the next run."""
+    old = load_failures(path)
+    new = {k: v for k, v in old.items() if k not in done}
+    for text, (reason, answer) in found.items():
+        if text not in done:
+            new[text] = {"reason": reason, "answer": answer, "detail": detail[:200],
+                         "times": old.get(text, {}).get("times", 0) + 1,
+                         "last": time.strftime("%Y-%m-%d %H:%M:%S")}
+    if new != old:
+        write_text_atomic(path, json.dumps(new, ensure_ascii=False, indent=2))
 
 
 # ---- atomic write -------------------------------------------------------
@@ -395,7 +443,6 @@ def backup_file(path):
     (two runs in one second would otherwise replace the original with data the
     first run already changed). Returns the backup's path."""
     import shutil
-    import time
     path = Path(path)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     dest, n = path.with_name(f"{path.name}.bak-{stamp}"), 1
